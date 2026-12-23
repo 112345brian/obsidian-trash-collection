@@ -159,7 +159,7 @@ export class TrashCollectionSettingsTab extends PluginSettingTab {
           visible: () => settings().ageField === "frontmatter",
           control: { type: "text", key: "ageFrontmatterKey" } },
         { name: "Age threshold", desc: "Only include notes older than this amount.",
-          control: { type: "number", key: "orphanAge", min: 0 } },
+          control: { type: "number", key: "orphanAge", min: 0, defaultValue: DEFAULT_SETTINGS.orphanAge } },
         { name: "Age unit",
           control: { type: "dropdown", key: "orphanAgeUnit", options: { minutes: "Minutes", hours: "Hours", days: "Days" } } },
         { name: "Combine groups",
@@ -209,13 +209,13 @@ export class TrashCollectionSettingsTab extends PluginSettingTab {
           control: { type: "toggle", key: "notifyEnabled" } },
         { name: "Notify at most every (days)", desc: "0 = notify every launch.",
           visible: () => settings().notifyEnabled,
-          control: { type: "number", key: "notifyIntervalDays", min: 0 } },
+          control: { type: "number", key: "notifyIntervalDays", min: 0, defaultValue: DEFAULT_SETTINGS.notifyIntervalDays } },
       ] },
 
       { type: "group", heading: "Widget", items: [
         { name: "Max items shown",
           desc: 'How many notes to list in the code block widget. 0 = show all. Override per block with "maxItems: 3" in the block body.',
-          control: { type: "number", key: "blockMaxItems", min: 0 } },
+          control: { type: "number", key: "blockMaxItems", min: 0, defaultValue: DEFAULT_SETTINGS.blockMaxItems } },
       ] },
 
       { type: "group", heading: "Review mode", items: [

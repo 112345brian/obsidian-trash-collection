@@ -38,8 +38,9 @@ export class TriageModal extends Modal {
     this.modalEl.addClass("trash-collection-modal");
     this.previewComponent.load();
     void this.render();
-    this.scope.register([], "ArrowRight", () => { if (this.phase === "pass1") void this.pass1Keep(); return false; });
-    this.scope.register([], "ArrowLeft",  () => { if (this.phase === "pass1") void this.pass1Trash(); return false; });
+    // A held key repeats; each note needs its own press.
+    this.scope.register([], "ArrowRight", (event) => { if (!event.repeat && this.phase === "pass1") void this.pass1Keep(); return false; });
+    this.scope.register([], "ArrowLeft",  (event) => { if (!event.repeat && this.phase === "pass1") void this.pass1Trash(); return false; });
   }
 
   // ── render dispatcher ──────────────────────────────────────────────────────

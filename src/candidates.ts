@@ -68,13 +68,18 @@ export function getCandidates(app: App, settings: TrashCollectionSettings): TFil
   // (mode "any" → false) every note.
   const groups = activeGroups(settings.conditionGroups);
 
+  const excludesByFrontmatter = settings.excludeFrontmatterKeys.length > 0 || settings.excludeFrontmatterValues.length > 0;
+
   return vault.getMarkdownFiles().filter((file) => {
     // Exclusions
     if (settings.excludeNotes.includes(file.path)) return false;
     // "/" is the vault root: notes that are in no folder.
     if (settings.excludeFolders.some((prefix) => prefix === "/" ? !file.path.includes("/") : file.path.startsWith(prefix))) return false;
 
-    const fm = metadataCache.getFileCache(file)?.frontmatter;
+    const fileCache = metadataCache.getFileCache(file);
+    const fm = fileCache?.frontmatter;
+    // Not indexed yet, or invalid YAML: an exclusion may be in there unread.
+    if (excludesByFrontmatter && (!fileCache || (!fm && fileCache.sections?.[0]?.type === "yaml"))) return false;
 
     if (settings.excludeFrontmatterKeys.some((key) => fm?.[key] === true || fm?.[key] === "true")) return false;
     if (settings.excludeFrontmatterValues.length > 0 && fm) {

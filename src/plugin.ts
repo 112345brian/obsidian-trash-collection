@@ -12,17 +12,21 @@ export default class TrashCollectionPlugin extends Plugin {
   api!: TrashCollectionApi;
   /** Fires "settings-changed" for open code blocks. */
   private readonly events = new Events();
+  /** False until links are resolved; before that, linked notes look orphaned. */
+  private linksReady = false;
+  private settingTab?: TrashCollectionSettingsTab;
 
   async onload() {
     await this.loadSettings();
 
     this.api = {
       version: API_VERSION,
-      getCandidates: () => getCandidates(this.app, this.settings),
+      getCandidates: () => this.candidates(),
       openTriage: () => this.openTriage(),
     };
 
-    this.addSettingTab(new TrashCollectionSettingsTab(this.app, this));
+    this.settingTab = new TrashCollectionSettingsTab(this.app, this);
+    this.addSettingTab(this.settingTab);
 
     this.addRibbonIcon("trash", "Trash collection", () => void this.openTriage());
 
@@ -33,7 +37,7 @@ export default class TrashCollectionPlugin extends Plugin {
     });
 
     this.registerMarkdownCodeBlockProcessor("trash-collection", (source, el, ctx) => {
-      const block = new TrashCollectionBlock(this.app, () => this.settings, this.events, source, el);
+      const block = new TrashCollectionBlock(this.app, () => this.settings, () => this.candidates(), this.events, source, el);
       ctx.addChild(block);
     });
 
@@ -41,13 +45,26 @@ export default class TrashCollectionPlugin extends Plugin {
     whenLinksResolved(
       this.app,
       (ref) => this.registerEvent(ref),
-      () => void this.maybeNotify(),
+      () => {
+        this.linksReady = true;
+        this.events.trigger("settings-changed");
+        void this.maybeNotify();
+      },
       (run) => this.registerInterval(window.setTimeout(run, RESOLVE_TIMEOUT_MS)),
     );
   }
 
+  /** Notes to review; none until links are resolved. */
+  candidates() {
+    return this.linksReady ? getCandidates(this.app, this.settings) : [];
+  }
+
   async openTriage() {
-    const candidates = getCandidates(this.app, this.settings);
+    if (!this.linksReady) {
+      new Notice("Still indexing links. Try again in a moment.");
+      return;
+    }
+    const candidates = this.candidates();
     if (candidates.length === 0) {
       new Notice("No orphan notes to review.");
       return;
@@ -61,7 +78,7 @@ export default class TrashCollectionPlugin extends Plugin {
     const intervalMs = notifyIntervalDays * 86_400_000;
     if (Date.now() - lastNotified < intervalMs) return;
 
-    const candidates = getCandidates(this.app, this.settings);
+    const candidates = this.candidates();
     if (candidates.length === 0) return;
 
     this.settings.lastNotified = Date.now();
@@ -79,7 +96,11 @@ export default class TrashCollectionPlugin extends Plugin {
 
   /** data.json changed on disk (vault sync). */
   async onExternalSettingsChange() {
-    await this.loadSettings();
+    // A half-synced file reads as nothing; defaults would drop the exclusions.
+    const data: unknown = await this.loadData().catch(() => undefined);
+    if (typeof data !== "object" || data === null) return;
+    this.settings = migrateSettings(data);
+    this.settingTab?.update();
     this.events.trigger("settings-changed");
   }
 

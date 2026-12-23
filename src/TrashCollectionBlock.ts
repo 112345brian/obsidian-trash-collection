@@ -1,6 +1,6 @@
 import { App, Events, MarkdownRenderChild, Notice, TFile, debounce, setIcon } from "obsidian";
 import type { TrashCollectionSettings } from "./settings";
-import { getCandidates, getAge } from "./candidates";
+import { getAge } from "./candidates";
 import { TriageModal } from "./TriageModal";
 
 function parseBlockMax(source: string): number {
@@ -12,6 +12,7 @@ export class TrashCollectionBlock extends MarkdownRenderChild {
   constructor(
     private app: App,
     private getSettings: () => TrashCollectionSettings,
+    private listCandidates: () => TFile[],
     private events: Events,
     private source: string,
     el: HTMLElement,
@@ -33,7 +34,7 @@ export class TrashCollectionBlock extends MarkdownRenderChild {
   private render() {
     this.containerEl.empty();
     const settings = this.getSettings();
-    const candidates = getCandidates(this.app, settings);
+    const candidates = this.listCandidates();
 
     // Totally hidden when nothing to show
     if (candidates.length === 0) return;
