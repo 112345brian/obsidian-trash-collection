@@ -7,6 +7,9 @@ import { TrashCollectionBlock } from "./TrashCollectionBlock";
 import { type TrashCollectionApi, API_VERSION } from "./api";
 import { migrateSettings } from "./migrate";
 
+const UNREADABLE_MESSAGE =
+  "Trash Collection couldn't read its settings file, so it is not saving changes or listing notes. Reload the plugin once the file has synced.";
+
 export default class TrashCollectionPlugin extends Plugin {
   settings!: TrashCollectionSettings;
   api!: TrashCollectionApi;
@@ -14,6 +17,8 @@ export default class TrashCollectionPlugin extends Plugin {
   private readonly events = new Events();
   /** False until links are resolved; before that, linked notes look orphaned. */
   private linksReady = false;
+  /** data.json exists but could not be read: what is live are defaults. */
+  private unreadable = false;
   private settingTab?: TrashCollectionSettingsTab;
 
   async onload() {
@@ -56,10 +61,15 @@ export default class TrashCollectionPlugin extends Plugin {
 
   /** Notes to review; none until links are resolved. */
   candidates() {
-    return this.linksReady ? getCandidates(this.app, this.settings) : [];
+    // Without the stored settings the exclusions are unknown, so offer nothing.
+    return this.linksReady && !this.unreadable ? getCandidates(this.app, this.settings) : [];
   }
 
   async openTriage() {
+    if (this.unreadable) {
+      new Notice(UNREADABLE_MESSAGE);
+      return;
+    }
     if (!this.linksReady) {
       new Notice("Still indexing links. Try again in a moment.");
       return;
@@ -91,7 +101,12 @@ export default class TrashCollectionPlugin extends Plugin {
   }
 
   async loadSettings() {
-    this.settings = migrateSettings(await this.loadData());
+    const data: unknown = await this.loadData().catch(() => undefined);
+    const readable = typeof data === "object" && data !== null;
+    // Nothing read is normal on a first run, but not when the file is there.
+    this.unreadable = !readable && (await this.app.vault.adapter.exists(`${this.manifest.dir}/data.json`));
+    if (this.unreadable) new Notice(UNREADABLE_MESSAGE);
+    this.settings = migrateSettings(readable ? data : null);
   }
 
   /** data.json changed on disk (vault sync). */
@@ -100,11 +115,13 @@ export default class TrashCollectionPlugin extends Plugin {
     const data: unknown = await this.loadData().catch(() => undefined);
     if (typeof data !== "object" || data === null) return;
     this.settings = migrateSettings(data);
+    this.unreadable = false;
     this.settingTab?.update();
     this.events.trigger("settings-changed");
   }
 
   async saveSettings() {
+    if (this.unreadable) return;
     await this.saveData(this.settings);
     this.events.trigger("settings-changed");
   }
