@@ -27,7 +27,7 @@ Embed a live candidate list in any note:
 ```
 ````
 
-The widget lists all current candidates with Delete and Categorize buttons. It updates when settings or notes change. The trash button follows your "confirm file deletion" setting; swiping in the review modal does not ask.
+The widget lists all current candidates with Delete and Categorize buttons. It updates when settings or notes change. The trash button asks first and keeps attachments; swiping in the review modal does not ask.
 
 Override the max items per block:
 

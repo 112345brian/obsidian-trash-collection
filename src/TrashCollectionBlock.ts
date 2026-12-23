@@ -1,6 +1,8 @@
-import { App, Events, MarkdownRenderChild, Notice, TFile, debounce, setIcon } from "obsidian";
+import { App, Events, MarkdownRenderChild, TFile, debounce, setIcon } from "obsidian";
 import type { TrashCollectionSettings } from "./settings";
 import { getAge } from "./candidates";
+import { confirmTrash } from "./ConfirmModal";
+import { trashNote } from "./trash";
 import { TriageModal } from "./TriageModal";
 
 function parseBlockMax(source: string): number {
@@ -9,6 +11,7 @@ function parseBlockMax(source: string): number {
 }
 
 export class TrashCollectionBlock extends MarkdownRenderChild {
+  private confirm = confirmTrash;
   constructor(
     private app: App,
     private getSettings: () => TrashCollectionSettings,
@@ -109,13 +112,9 @@ export class TrashCollectionBlock extends MarkdownRenderChild {
     deleteBtn.addEventListener("click", () => void this.deleteWithPrompt(file));
   }
 
-  /** One tap on a row, so respect the user's "confirm file deletion" setting. */
+  /** One tap on a row, so always ask. Not `promptForDeletion`, which can also take attachments. */
   private async deleteWithPrompt(file: TFile) {
-    try {
-      if (await this.app.fileManager.promptForDeletion(file)) this.render();
-    } catch (error) {
-      console.error("Trash Collection: unable to trash note", error);
-      new Notice(`Couldn't trash ${file.basename}. Please try again.`);
-    }
+    if (!(await this.confirm(this.app, file))) return;
+    if (await trashNote(this.app, file)) this.render();
   }
 }
