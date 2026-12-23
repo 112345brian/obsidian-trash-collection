@@ -1,37 +1,33 @@
-import { App, MarkdownRenderChild, TFile, setIcon } from "obsidian";
-import type { MarkdownPostProcessorContext } from "obsidian";
+import { App, Events, MarkdownRenderChild, Notice, TFile, debounce, setIcon } from "obsidian";
 import type { TrashCollectionSettings } from "./settings";
 import { getCandidates, getAge } from "./candidates";
 import { TriageModal } from "./TriageModal";
 
 function parseBlockMax(source: string): number {
   const m = source.match(/maxItems:\s*(\d+)/);
-  return m ? parseInt(m[1], 10) : -1; // -1 = not set
+  return m ? parseInt(m[1]!, 10) : -1; // -1 = not set
 }
 
 export class TrashCollectionBlock extends MarkdownRenderChild {
   constructor(
     private app: App,
     private getSettings: () => TrashCollectionSettings,
+    private events: Events,
     private source: string,
     el: HTMLElement,
-    _ctx: MarkdownPostProcessorContext
   ) {
     super(el);
   }
 
   onload() {
     this.render();
-    let debounceTimer: ReturnType<typeof setTimeout> | null = null;
-    const handler = () => {
-      if (debounceTimer !== null) clearTimeout(debounceTimer);
-      debounceTimer = setTimeout(() => { debounceTimer = null; this.render(); }, 150);
-    };
-    document.addEventListener("trash-collection:settings-changed", handler);
-    this.register(() => {
-      document.removeEventListener("trash-collection:settings-changed", handler);
-      if (debounceTimer !== null) clearTimeout(debounceTimer);
-    });
+    const refresh = debounce(() => this.render(), 300, true);
+    this.registerEvent(this.events.on("settings-changed", refresh));
+    this.registerEvent(this.app.vault.on("delete", refresh));
+    this.registerEvent(this.app.vault.on("rename", refresh));
+    this.registerEvent(this.app.metadataCache.on("changed", refresh));
+    this.registerEvent(this.app.metadataCache.on("resolved", refresh));
+    this.register(() => refresh.cancel());
   }
 
   private render() {
@@ -62,7 +58,7 @@ export class TrashCollectionBlock extends MarkdownRenderChild {
 
     const list = root.createDiv({ cls: "tc-block-list" });
     for (const file of shown) {
-      this.renderRow(list, file, candidates, settings);
+      this.renderRow(list, file, settings);
     }
 
     if (overflow > 0) {
@@ -76,7 +72,6 @@ export class TrashCollectionBlock extends MarkdownRenderChild {
   private renderRow(
     list: HTMLElement,
     file: TFile,
-    allCandidates: TFile[],
     settings: TrashCollectionSettings
   ) {
     const row = list.createDiv({ cls: "tc-block-row" });
@@ -85,7 +80,7 @@ export class TrashCollectionBlock extends MarkdownRenderChild {
     const title = info.createDiv({ cls: "tc-block-row-title" });
     title.textContent = file.basename;
     title.addEventListener("click", () => {
-      this.app.workspace.openLinkText(file.path, "", false);
+      void this.app.workspace.openLinkText(file.path, "", false);
     });
 
     const meta = info.createDiv({ cls: "tc-block-row-meta" });
@@ -103,15 +98,23 @@ export class TrashCollectionBlock extends MarkdownRenderChild {
       setIcon(categorizeBtn, "link");
       categorizeBtn.createSpan({ text: "Categorize" });
       categorizeBtn.addEventListener("click", () => {
-        new TriageModal(this.app, allCandidates, settings).open();
+        new TriageModal(this.app, [file], settings, "pass2").open();
       });
     }
 
     const deleteBtn = btns.createEl("button", { cls: "tc-block-btn tc-block-btn-del" });
     setIcon(deleteBtn, "trash");
-    deleteBtn.addEventListener("click", async () => {
-      await this.app.fileManager.trashFile(file);
-      this.render();
-    });
+    deleteBtn.ariaLabel = `Trash ${file.basename}`;
+    deleteBtn.addEventListener("click", () => void this.deleteWithPrompt(file));
+  }
+
+  /** One tap on a row, so respect the user's "confirm file deletion" setting. */
+  private async deleteWithPrompt(file: TFile) {
+    try {
+      if (await this.app.fileManager.promptForDeletion(file)) this.render();
+    } catch (error) {
+      console.error("Trash Collection: unable to trash note", error);
+      new Notice(`Couldn't trash ${file.basename}. Please try again.`);
+    }
   }
 }

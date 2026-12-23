@@ -18,7 +18,7 @@ export function frontmatterValueStrings(value: unknown): string[] {
     ];
   }
 
-  return [String(value ?? "")];
+  return [typeof value === "string" ? value : JSON.stringify(value ?? "")];
 }
 
 export function wikilinkTarget(value: string): string | null {

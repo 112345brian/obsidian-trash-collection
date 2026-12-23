@@ -1,10 +1,10 @@
-import { App, Component, MarkdownRenderer, Modal, Notice, TFile, setIcon } from "obsidian";
+import { App, Component, MarkdownRenderer, Modal, Notice, TFile, getFrontMatterInfo, setIcon } from "obsidian";
+import { trashNote } from "./trash";
 import type { TrashCollectionSettings } from "./settings";
 import { FileSuggest } from "./FileSuggest";
 import { getAge } from "./candidates";
 import { updateFrontmatterField } from "./frontmatter";
 
-const FRONTMATTER_RE = /^---[\s\S]*?---\s*\n?/;
 const PREVIEW_LINES = 10;
 
 type Phase = "pass1" | "pass2" | "done";
@@ -24,9 +24,14 @@ export class TriageModal extends Modal {
   constructor(
     app: App,
     private candidates: TFile[],
-    private settings: TrashCollectionSettings
+    private settings: TrashCollectionSettings,
+    startAt: "pass1" | "pass2" = "pass1"
   ) {
     super(app);
+    if (startAt === "pass2") {
+      this.phase = "pass2";
+      this.kept = [...candidates];
+    }
   }
 
   onOpen() {
@@ -67,7 +72,7 @@ export class TriageModal extends Modal {
 
     // Body snippet
     const raw = await this.app.vault.cachedRead(file);
-    const body = raw.replace(FRONTMATTER_RE, "").trimStart();
+    const body = raw.slice(getFrontMatterInfo(raw).contentStart).trimStart();
     const lines = body.split("\n");
     const snippet = lines.slice(0, PREVIEW_LINES).join("\n") + (lines.length > PREVIEW_LINES ? "\n\n…" : "");
     if (snippet.trim()) {
@@ -99,7 +104,7 @@ export class TriageModal extends Modal {
 
     const titleEl2 = header.createDiv({ cls: "tc-card-title tc-card-title--link", text: file.basename });
     titleEl2.addEventListener("click", () => {
-      this.app.workspace.openLinkText(file.path, "", false);
+      void this.app.workspace.openLinkText(file.path, "", false);
     });
 
     const meta = header.createDiv({ cls: "tc-card-meta" });
@@ -138,13 +143,12 @@ export class TriageModal extends Modal {
     this.actionInProgress = true;
     this.controlsReady = false;
     try {
-      await this.app.fileManager.trashFile(file);
+      if (!(await trashNote(this.app, file))) {
+        this.controlsReady = true;
+        return;
+      }
       this.pass1Index++;
       await this.render();
-    } catch (error) {
-      console.error("Trash Collection: unable to trash note", error);
-      new Notice(`Couldn't trash ${file.basename}. Please try again.`);
-      this.controlsReady = true;
     } finally {
       this.actionInProgress = false;
     }
@@ -182,7 +186,7 @@ export class TriageModal extends Modal {
 
     const titleEl2 = card.createDiv({ cls: "tc-card-title tc-card-title--link", text: file.basename });
     titleEl2.addEventListener("click", () => {
-      this.app.workspace.openLinkText(file.path, "", false);
+      void this.app.workspace.openLinkText(file.path, "", false);
     });
 
     await this.renderNotePreview(card, file);
@@ -197,7 +201,7 @@ export class TriageModal extends Modal {
       : `Set frontmatter "${pass2Action.frontmatterKey}" to:`;
     actionEl.createDiv({ cls: "tc-pass2-label", text: label });
 
-    const input = actionEl.createEl("input", { cls: "tc-pass2-input", type: "text" }) as HTMLInputElement;
+    const input = actionEl.createEl("input", { cls: "tc-pass2-input", type: "text" });
     input.placeholder = "Type a note name…";
     let selectedFile: TFile | null = null;
     const fileSuggest = new FileSuggest(this.app, input, shortcuts);
@@ -216,15 +220,20 @@ export class TriageModal extends Modal {
     const applyBtn = actions.createEl("button", { cls: "tc-btn tc-btn-keep" });
     setIcon(applyBtn, "check");
     applyBtn.createSpan({ text: "Apply" });
-    applyBtn.addEventListener("click", async () => {
+    applyBtn.addEventListener("click", () => void (async () => {
       if (this.actionInProgress || !this.controlsReady || this.phase !== "pass2") return;
-      const targetName = selectedFile?.basename ?? input.value.trim();
+      // `selectedFile` only counts while the input still shows it.
+      const typed = input.value.trim();
+      const target = selectedFile && selectedFile.basename === typed ? selectedFile : null;
       this.actionInProgress = true;
       this.controlsReady = false;
       try {
-        if (targetName) {
-          const wikilink = `[[${selectedFile ? selectedFile.basename : targetName}]]`;
-          await this.applyPass2Action(file, wikilink);
+        if (typed) {
+          const linktext = target ? this.app.metadataCache.fileToLinktext(target, file.path) : typed;
+          if (!(await this.applyPass2Action(file, `[[${linktext}]]`))) {
+            this.controlsReady = true;
+            return;
+          }
         }
         this.pass2Index++;
         await this.render();
@@ -235,15 +244,15 @@ export class TriageModal extends Modal {
       } finally {
         this.actionInProgress = false;
       }
-    });
+    })());
 
-    input.addEventListener("keydown", async (e) => {
+    input.addEventListener("keydown", (e) => {
       if (e.key !== "Enter") return;
       applyBtn.click();
     });
 
     this.controlsReady = true;
-    setTimeout(() => input.focus(), 50);
+    window.setTimeout(() => input.focus(), 50);
   }
 
   private async pass2Skip() {
@@ -259,26 +268,33 @@ export class TriageModal extends Modal {
     }
   }
 
-  private async applyPass2Action(file: TFile, wikilink: string) {
+  /** False (with a Notice) when there was nothing to change. */
+  private async applyPass2Action(file: TFile, wikilink: string): Promise<boolean> {
     const { pass2Action } = this.settings;
 
-    if (pass2Action.type === "replace-link") {
-      if (!pass2Action.findLink) return;
-      await this.app.vault.process(file, (content) => content.split(pass2Action.findLink).join(wikilink));
-    } else {
+    if (pass2Action.type !== "replace-link") {
       await this.applyFrontmatterAction(file, wikilink);
+      return true;
     }
+    if (!pass2Action.findLink) return true;
+    let found = false;
+    await this.app.vault.process(file, (content) => {
+      found = content.includes(pass2Action.findLink);
+      return content.split(pass2Action.findLink).join(wikilink);
+    });
+    if (!found) new Notice(`${pass2Action.findLink} is not in ${file.basename}; nothing was changed. Skip it or fix the note.`);
+    return found;
   }
 
   private async applyFrontmatterAction(file: TFile, wikilink: string) {
     const key = this.settings.pass2Action.frontmatterKey.trim();
     if (!key) return;
 
-    const cacheValue = this.app.metadataCache.getFileCache(file)?.frontmatter?.[key];
+    const cacheValue: unknown = this.app.metadataCache.getFileCache(file)?.frontmatter?.[key];
     const preferList = Array.isArray(cacheValue);
 
     try {
-      await this.app.fileManager.processFrontMatter(file, (frontmatter) => {
+      await this.app.fileManager.processFrontMatter(file, (frontmatter: Record<string, unknown>) => {
         const current = frontmatter[key] ?? cacheValue;
         frontmatter[key] = Array.isArray(current) ? [wikilink] : wikilink;
       });
@@ -301,9 +317,9 @@ export class TriageModal extends Modal {
   // ── Swipe ──────────────────────────────────────────────────────────────────
 
   private attachSwipe(el: HTMLElement, onRight: () => void, onLeft: () => void) {
-    el.addEventListener("touchstart", (e) => { this.startX = e.touches[0].clientX; }, { passive: true });
+    el.addEventListener("touchstart", (e) => { this.startX = e.touches[0]?.clientX ?? 0; }, { passive: true });
     el.addEventListener("touchend", (e) => {
-      const dx = e.changedTouches[0].clientX - this.startX;
+      const dx = (e.changedTouches[0]?.clientX ?? this.startX) - this.startX;
       if (dx > 80) onRight();
       else if (dx < -80) onLeft();
     });

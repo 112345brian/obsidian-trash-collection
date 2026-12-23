@@ -10,7 +10,7 @@ import {
 } from "./conditions";
 
 // ── isFilled ─────────────────────────────────────────────────────────────────
-test("isFilled: emptiness rules", () => {
+void test("isFilled: emptiness rules", () => {
   assert.equal(isFilled(null), false);
   assert.equal(isFilled(undefined), false);
   assert.equal(isFilled(""), false);
@@ -27,7 +27,7 @@ test("isFilled: emptiness rules", () => {
 });
 
 // ── evalCondition: presence operators ────────────────────────────────────────
-test("is-set / is-empty on a specific field", () => {
+void test("is-set / is-empty on a specific field", () => {
   const setC = { field: "up", op: "is-set" as const, value: "" };
   const emptyC = { field: "up", op: "is-empty" as const, value: "" };
 
@@ -49,7 +49,7 @@ test("is-set / is-empty on a specific field", () => {
   assert.equal(evalCondition(emptyC, undefined), true);
 });
 
-test("is-set / is-empty with field=any", () => {
+void test("is-set / is-empty with field=any", () => {
   const anySet = { field: "any", op: "is-set" as const, value: "" };
   const anyEmpty = { field: "any", op: "is-empty" as const, value: "" };
 
@@ -66,7 +66,7 @@ test("is-set / is-empty with field=any", () => {
 });
 
 // ── evalCondition: value operators still behave ──────────────────────────────
-test("contains / equals with wikilink targets", () => {
+void test("contains / equals with wikilink targets", () => {
   const fm = { up: "[[Unique Notes]]" };
   // A [[...]] condition value matches both the raw form and the bare target.
   assert.equal(evalCondition({ field: "up", op: "contains", value: "[[Unique Notes]]" }, fm), true);
@@ -78,14 +78,14 @@ test("contains / equals with wikilink targets", () => {
   assert.equal(evalCondition({ field: "up", op: "not-contains", value: "Unique Notes" }, fm), false);
 });
 
-test("value operators do not match an absent field", () => {
+void test("value operators do not match an absent field", () => {
   // A note with no `up` must NOT satisfy "up doesn't contain X" (regression guard).
   assert.equal(evalCondition({ field: "up", op: "not-contains", value: "X" }, { other: 1 }), false);
   assert.equal(evalCondition({ field: "up", op: "not-equals", value: "X" }, { other: 1 }), false);
 });
 
 // ── evalGroup ────────────────────────────────────────────────────────────────
-test("evalGroup: any vs all, empty group", () => {
+void test("evalGroup: any vs all, empty group", () => {
   const fm = { a: "x" };
   const anyG: ConditionGroup = {
     mode: "any",
@@ -104,7 +104,7 @@ test("evalGroup: any vs all, empty group", () => {
 });
 
 // ── activeGroups / combineResults ────────────────────────────────────────────
-test("activeGroups drops empty groups", () => {
+void test("activeGroups drops empty groups", () => {
   const groups: ConditionGroup[] = [
     { mode: "all", conditions: [] },
     { mode: "all", conditions: [{ field: "a", op: "is-set", value: "" }] },
@@ -112,7 +112,7 @@ test("activeGroups drops empty groups", () => {
   assert.equal(activeGroups(groups).length, 1);
 });
 
-test("combineResults: orphan + groups under top-level mode", () => {
+void test("combineResults: orphan + groups under top-level mode", () => {
   // nothing enabled → null (caller treats as not-a-candidate)
   assert.equal(combineResults("any", null, []), null);
   assert.equal(combineResults("all", null, []), null);
@@ -153,18 +153,18 @@ function isTrash(fm: Record<string, unknown> | undefined): boolean {
   return combineResults("any", null, results) ?? false;
 }
 
-test("user rule: uncategorized note is trash", () => {
+void test("user rule: uncategorized note is trash", () => {
   assert.equal(isTrash(undefined), true); // no frontmatter → both empty
   assert.equal(isTrash({}), true);
   assert.equal(isTrash({ "instance-of": "", "part-of": null }), true);
 });
 
-test("user rule: placeholder link is trash even if other field is filled", () => {
+void test("user rule: placeholder link is trash even if other field is filled", () => {
   assert.equal(isTrash({ "instance-of": "[[Unique Notes]]", "part-of": "[[Project]]" }), true);
   assert.equal(isTrash({ "instance-of": "[[Book]]", "part-of": "[[Unique Notes]]" }), true);
 });
 
-test("user rule: properly categorized note is NOT trash", () => {
+void test("user rule: properly categorized note is NOT trash", () => {
   assert.equal(isTrash({ "instance-of": "[[Book]]", "part-of": "[[Reading]]" }), false);
   // one filled, one empty, no placeholder → not fully uncategorized, not placeholder → kept
   assert.equal(isTrash({ "instance-of": "[[Book]]", "part-of": "" }), false);

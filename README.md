@@ -8,9 +8,7 @@ Trash Collection periodically scans your vault for notes that meet configurable 
 
 ## Installation
 
-Install via **Community Plugins** in Obsidian settings. Search for "Trash Collection."
-
-Manual install: copy `main.js` and `manifest.json` into `.obsidian/plugins/obsidian-trash-collection/` and enable the plugin.
+Manual install: build (`npm run build`) or download a release, copy `main.js`, `manifest.json` and `styles.css` into `.obsidian/plugins/trash-collection/`, and enable the plugin. Requires Obsidian 1.13.0 or later.
 
 ## Usage
 
@@ -29,7 +27,7 @@ Embed a live candidate list in any note:
 ```
 ````
 
-The widget lists all current candidates with Delete and Categorize buttons. It updates automatically when settings change or a note is deleted.
+The widget lists all current candidates with Delete and Categorize buttons. It updates when settings or notes change. The trash button follows your "confirm file deletion" setting; swiping in the review modal does not ask.
 
 Override the max items per block:
 
@@ -109,22 +107,19 @@ The `contains` conditions' link targets are also used by strict orphan mode to i
 
 ## Public API
 
-Other plugins can read the current candidate list without opening the triage modal:
+Other plugins can read the current candidate list without opening the triage modal. The plugin is not an npm package; reach it through the app:
 
 ```ts
-import { getTrashCollectionApi } from "obsidian-trash-collection";
-
-const api = getTrashCollectionApi(app);
-if (api) {
+const api = (app as any).plugins?.plugins?.["trash-collection"]?.api;
+if (api?.version === 1) {
   const candidates: TFile[] = api.getCandidates();
+  await api.openTriage();
 }
 ```
 
-`getTrashCollectionApi` returns `null` if the plugin is not loaded or the API version doesn't match. The current `API_VERSION` is exported for version-checking.
-
 ## Releasing
 
-User-visible changes include a [Changeset](.changeset/README.md). Before a release, run `npx changeset status`, then `npx changeset version`; commit the generated version and changelog changes and create an annotated version tag.
+User-visible changes include a [Changeset](.changeset/README.md). Before a release, run `npx changeset status`, then `npx changeset version`; commit the generated version and changelog changes and create an annotated version tag without a `v` prefix. The release workflow builds it, attests the files and opens a draft release.
 
 ## License
 

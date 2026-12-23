@@ -24,9 +24,9 @@ function findFrontmatter(content: string): {
   const match = content.match(/^(---[ \t]*\r?\n)([\s\S]*?)(\r?\n---[ \t]*)(\r?\n|$)/);
   if (!match) return null;
   return {
-    opening: match[1],
-    yaml: match[2],
-    closing: `${match[3]}${match[4]}`,
+    opening: match[1]!,
+    yaml: match[2]!,
+    closing: `${match[3]!}${match[4]!}`,
     body: content.slice(match[0].length),
   };
 }
@@ -41,11 +41,11 @@ function findKeyBlock(lines: string[], key: string): {
   const start = lines.findIndex((line) => keyRe.test(line));
   if (start === -1) return null;
 
-  const keyMatch = lines[start].match(keyRe);
+  const keyMatch = lines[start]!.match(keyRe);
   const hasInlineValue = (keyMatch?.[1] ?? "").trim().length > 0;
   let end = start + 1;
 
-  while (end < lines.length && (lines[end].trim() === "" || /^[ \t]/.test(lines[end]))) {
+  while (end < lines.length && (lines[end]!.trim() === "" || /^[ \t]/.test(lines[end]!))) {
     end++;
   }
 

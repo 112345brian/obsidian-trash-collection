@@ -22,7 +22,7 @@ const vaultPluginDir = configFolder ? `${configFolder}/plugins/${id}` : null;
 
 function copyToVault() {
   if (!vaultPluginDir) return;
-  for (const f of ["main.js", "main.css", "manifest.json"]) {
+  for (const f of ["main.js", "styles.css", "manifest.json"]) {
     try { copyFileSync(f, `${vaultPluginDir}/${f}`); } catch {}
   }
   const hotreload = `${vaultPluginDir}/.hotreload`;

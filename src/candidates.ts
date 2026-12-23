@@ -11,7 +11,7 @@ const UNIT_MS: Record<string, number> = {
 export function getAge(app: App, file: TFile, settings: TrashCollectionSettings): number {
   if (settings.ageField === "frontmatter") {
     const fm = app.metadataCache.getFileCache(file)?.frontmatter;
-    const raw = fm?.[settings.ageFrontmatterKey];
+    const raw = fm?.[settings.ageFrontmatterKey] as string | number | Date | undefined;
     if (raw) {
       const ms = new Date(raw).getTime();
       if (!isNaN(ms)) return Date.now() - ms;
@@ -71,7 +71,8 @@ export function getCandidates(app: App, settings: TrashCollectionSettings): TFil
   return vault.getMarkdownFiles().filter((file) => {
     // Exclusions
     if (settings.excludeNotes.includes(file.path)) return false;
-    if (settings.excludeFolders.some((prefix) => file.path.startsWith(prefix))) return false;
+    // "/" is the vault root: notes that are in no folder.
+    if (settings.excludeFolders.some((prefix) => prefix === "/" ? !file.path.includes("/") : file.path.startsWith(prefix))) return false;
 
     const fm = metadataCache.getFileCache(file)?.frontmatter;
 
