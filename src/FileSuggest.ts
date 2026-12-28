@@ -1,5 +1,17 @@
 import { AbstractInputSuggest, App, TFile, TFolder } from "obsidian";
 
+/** The note a shortcut alias stands for, matching the whole alias and ignoring case. */
+export function resolveAlias(shortcuts: Record<string, string>, typed: string): string | null {
+  const query = typed.trim().toLowerCase();
+  if (!query) return null;
+  // Own keys only: "constructor" is not a shortcut.
+  const matches = Object.keys(shortcuts).filter((k) => k.trim().toLowerCase() === query);
+  const key = matches.find((k) => k === typed.trim()) ?? matches[0];
+  if (key === undefined) return null;
+  const target = String(shortcuts[key]).trim().replace(/^\[\[(.*)\]\]$/, "$1").trim();
+  return target || null;
+}
+
 export class FileSuggest extends AbstractInputSuggest<TFile> {
   private shortcuts: Record<string, string>;
 
@@ -11,7 +23,7 @@ export class FileSuggest extends AbstractInputSuggest<TFile> {
   getSuggestions(query: string): TFile[] {
     const q = query.toLowerCase().trim();
     if (!q) return [];
-    const resolved = this.shortcuts[q] ?? q;
+    const resolved = resolveAlias(this.shortcuts, q) ?? q;
     return this.app.vault
       .getMarkdownFiles()
       .filter((f) => f.basename.toLowerCase().includes(resolved.toLowerCase()))
