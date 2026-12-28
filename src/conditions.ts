@@ -6,9 +6,24 @@ import type { ConditionGroup, ConditionMode, FrontmatterCondition } from "./sett
 
 export type Frontmatter = Record<string, unknown> | undefined;
 
+// Obsidian property names are case-insensitive, so `Up` and `up` are one property.
+export function propertyValues(fm: Frontmatter, name: string): unknown[] {
+  const wanted = name.toLowerCase();
+  return Object.entries(fm ?? {}).filter(([k]) => k.toLowerCase() === wanted).map(([, v]) => v);
+}
+
+// String(array), but without calling a `toString` that came out of the YAML.
+function joinList(list: unknown[]): string {
+  return list.map((v) => {
+    if (v === null || v === undefined) return "";
+    if (Array.isArray(v)) return joinList(v);
+    return typeof v === "string" || typeof v === "number" || typeof v === "boolean" ? String(v) : "[object Object]";
+  }).join(",");
+}
+
 export function frontmatterValueStrings(value: unknown): string[] {
   if (Array.isArray(value)) {
-    return [String(value), ...value.flatMap(frontmatterValueStrings)];
+    return [joinList(value), ...value.flatMap(frontmatterValueStrings)];
   }
 
   if (value !== null && typeof value === "object") {
@@ -52,18 +67,24 @@ function fieldIsFilled(cond: FrontmatterCondition, fm: Frontmatter): boolean {
   if (cond.field === "any") {
     return Object.entries(fm).some(([k, v]) => k !== "position" && isFilled(v));
   }
-  return isFilled(fm[cond.field]);
+  return propertyValues(fm, cond.field).some(isFilled);
 }
 
 export function evalCondition(cond: FrontmatterCondition, fm: Frontmatter): boolean {
+  // Stored settings can hold anything. A condition that is missing a part never
+  // matches: an absent field would read as "empty", a blank value as "anything".
+  if (typeof cond.field !== "string" || !cond.field) return false;
+
   // Presence operators are evaluated against the field itself, independent of
   // whether it has a value, so handle them before the absent-field early-out.
   if (cond.op === "is-set")   return fieldIsFilled(cond, fm);
   if (cond.op === "is-empty") return !fieldIsFilled(cond, fm);
 
+  if (typeof cond.value !== "string" || !cond.value.trim()) return false;
+
   const rawValues: unknown[] = cond.field === "any"
     ? (fm ? Object.entries(fm).filter(([k]) => k !== "position").map(([, v]) => v) : [])
-    : (fm?.[cond.field] != null ? [fm[cond.field]] : []);
+    : propertyValues(fm, cond.field).filter((v) => v !== null && v !== undefined);
 
   // Absent field never satisfies a value operator — "field doesn't contain X"
   // should not match notes that simply have no such field.

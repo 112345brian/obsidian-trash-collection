@@ -1,6 +1,9 @@
 import { App, TFile } from "obsidian";
 import type { TrashCollectionSettings } from "./settings";
-import { activeGroups, combineResults, evalGroup } from "./conditions";
+import { DEFAULT_SETTINGS } from "./defaults";
+import {
+  activeGroups, combineResults, evalGroup, frontmatterValueStrings, propertyValues, wikilinkTarget,
+} from "./conditions";
 
 const UNIT_MS: Record<string, number> = {
   minutes: 60_000,
@@ -8,21 +11,73 @@ const UNIT_MS: Record<string, number> = {
   days: 86_400_000,
 };
 
+// YYYYMMDD[HHmm[ss]], or year-month-day with "-" or "/" and an optional time and zone.
+const COMPACT_DATE = /^(\d{4})(\d{2})(\d{2})(?:(\d{2})(\d{2})(\d{2})?)?$/;
+const WRITTEN_DATE =
+  /^(\d{4})([-/])(\d{1,2})\2(\d{1,2})(?:[T ](\d{1,2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?\s*(Z|[+-]\d{2}(?::?\d{2})?)?)?$/i;
+
+/** Epoch ms for the given parts, or null if they are not a real date. No zone means local time. */
+function dateFromParts(parts: (string | undefined)[], zone?: string): number | null {
+  const [y = 0, mo = 0, d = 0, h = 0, mi = 0, s = 0] = parts.map((p) => Number(p ?? 0));
+  if (y < 1900 || y > 2199 || h > 23 || mi > 59 || s > 59) return null;
+  // Date rolls 30 February over into March; a date that moved is not a real one.
+  const day = new Date(Date.UTC(y, mo - 1, d));
+  if (day.getUTCMonth() !== mo - 1 || day.getUTCDate() !== d) return null;
+  if (!zone) return new Date(y, mo - 1, d, h, mi, s).getTime();
+
+  const digits = zone.toUpperCase() === "Z" ? "" : zone.slice(1).replace(":", "");
+  const offset = Number(digits.slice(0, 2)) * 60 + Number(digits.slice(2));
+  return Date.UTC(y, mo - 1, d, h, mi, s) - (zone.startsWith("-") ? -offset : offset) * 60_000;
+}
+
+// Deliberately not `new Date(value)`: it reads 20261227 as milliseconds after
+// 1970 and "Draft 2020" as a year, which would make a new note look ancient.
+function parseDate(raw: unknown): number | null {
+  if (raw instanceof Date) return isNaN(raw.getTime()) ? null : raw.getTime();
+  if (typeof raw !== "string" && typeof raw !== "number") return null;
+
+  const text = String(raw).trim();
+  const compact = COMPACT_DATE.exec(text);
+  const asCompact = compact ? dateFromParts(compact.slice(1)) : null;
+  if (asCompact !== null) return asCompact;
+
+  if (typeof raw === "number") {
+    // Epoch milliseconds, between the years 2000 and 2100.
+    return raw >= Date.UTC(2000, 0, 1) && raw < Date.UTC(2100, 0, 1) ? raw : null;
+  }
+
+  const written = WRITTEN_DATE.exec(text);
+  if (!written) return null;
+  const [, y, , mo, d, h, mi, s, zone] = written;
+  return dateFromParts([y, mo, d, h, mi, s], zone);
+}
+
 export function getAge(app: App, file: TFile, settings: TrashCollectionSettings): number {
   if (settings.ageField === "frontmatter") {
     const fm = app.metadataCache.getFileCache(file)?.frontmatter;
-    const raw = fm?.[settings.ageFrontmatterKey] as string | number | Date | undefined;
-    if (raw) {
-      const ms = new Date(raw).getTime();
-      if (!isNaN(ms)) return Date.now() - ms;
-    }
-    // fall back to ctime if frontmatter key is missing
-    return Date.now() - file.stat.ctime;
+    const key = settings.ageFrontmatterKey;
+    const ms = parseDate(fm?.[key] ?? propertyValues(fm, key)[0]);
+    // fall back to ctime if the key is missing or is not a date
+    return Date.now() - (ms ?? file.stat.ctime);
   }
 
   return settings.ageField === "mtime"
     ? Date.now() - file.stat.mtime
     : Date.now() - file.stat.ctime;
+}
+
+// How an exclusion key can say yes: a checkbox, or text or a list typed by hand.
+function isTruthy(value: unknown): boolean {
+  if (Array.isArray(value)) return value.some(isTruthy);
+  return value === true || (typeof value === "string" && /^(true|yes)$/i.test(value.trim()));
+}
+
+/** Every string in the frontmatter, at any depth. */
+function exclusionStrings(fm: Record<string, unknown>): string[] {
+  return Object.entries(fm)
+    // Older Obsidian versions put the block's own offsets under "position".
+    .filter(([k, v]) => !(k === "position" && typeof v === "object" && v !== null && "start" in v && "end" in v))
+    .flatMap(([, v]) => frontmatterValueStrings(v));
 }
 
 function getOutgoingLinkPaths(app: App, file: TFile): Set<string> {
@@ -40,7 +95,10 @@ function getOutgoingLinkPaths(app: App, file: TFile): Set<string> {
 
 export function getCandidates(app: App, settings: TrashCollectionSettings): TFile[] {
   const { metadataCache, vault } = app;
-  const ageCutoffMs = settings.orphanAge * (UNIT_MS[settings.orphanAgeUnit] ?? 86_400_000);
+  // NaN or a negative cutoff would pass every note.
+  const age = Number.isFinite(settings.orphanAge) && settings.orphanAge >= 0 ? settings.orphanAge : DEFAULT_SETTINGS.orphanAge;
+  const unitMs = UNIT_MS[settings.orphanAgeUnit];
+  const ageCutoffMs = age * (typeof unitMs === "number" ? unitMs : 86_400_000);
 
   // Precompute link sets only when the orphan check is enabled.
   const linked = new Set<string>();
@@ -54,8 +112,10 @@ export function getCandidates(app: App, settings: TrashCollectionSettings): TFil
   if (settings.checkOrphan && settings.orphanRequiresNoOutgoing) {
     for (const group of settings.conditionGroups) {
       for (const cond of group.conditions) {
-        if (cond.op === "contains") {
-          const linkText = cond.value.replace(/^\[\[|\]\]$/g, "");
+        // Only a value written as a wikilink names a placeholder. A bare word
+        // such as "project" must not hide the links to project.md.
+        const linkText = cond.op === "contains" && typeof cond.value === "string" ? wikilinkTarget(cond.value) : null;
+        if (linkText) {
           const dest = metadataCache.getFirstLinkpathDest(linkText, "");
           if (dest) placeholderPaths.add(dest.path);
         }
@@ -81,9 +141,9 @@ export function getCandidates(app: App, settings: TrashCollectionSettings): TFil
     // Not indexed yet, or invalid YAML: an exclusion may be in there unread.
     if (excludesByFrontmatter && (!fileCache || (!fm && fileCache.sections?.[0]?.type === "yaml"))) return false;
 
-    if (settings.excludeFrontmatterKeys.some((key) => fm?.[key] === true || fm?.[key] === "true")) return false;
+    if (settings.excludeFrontmatterKeys.some((key) => propertyValues(fm, key).some(isTruthy))) return false;
     if (settings.excludeFrontmatterValues.length > 0 && fm) {
-      const fmValues = Object.values(fm).map((v) => String(v ?? ""));
+      const fmValues = exclusionStrings(fm);
       if (settings.excludeFrontmatterValues.some((val) => fmValues.some((v) => v.includes(val)))) return false;
     }
 
