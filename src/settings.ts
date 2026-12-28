@@ -1,14 +1,30 @@
-import { App, normalizePath, PluginSettingTab, Setting, SettingDefinitionItem } from "obsidian";
+import { App, normalizePath, Notice, PluginSettingTab, Setting, SettingDefinitionItem } from "obsidian";
 import { FolderSuggest, NoteSuggest } from "./FileSuggest";
-import { PromptModal, type PromptField } from "./PromptModal";
+import { confirmAction, PromptModal, type PromptField } from "./PromptModal";
+import { ConditionModal, describeRule } from "./ConditionModal";
+import { isSnoozed } from "./snooze";
 import type TrashCollectionPlugin from "./plugin";
 import {
-  DEFAULT_SETTINGS, OP_LABELS, VALUELESS_OPS,
-  type ConditionMode, type FrontmatterOp,
+  DEFAULT_SETTINGS,
+  type ConditionMode, type FrontmatterCondition, type TrashCollectionSettings,
 } from "./defaults";
 export * from "./defaults";
 
+const CHANGED_ELSEWHERE =
+  "Trash Collection: the settings changed on another device while this was open, so nothing was changed. Try again.";
+
+/** Marks a row the user has to act on. */
+const warn = (el: Setting): void => { el.settingEl.addClass("tc-settings-warning"); };
+
+/** Keys of `shortcuts` that a typed alias would read the same as. */
+function sameAlias(shortcuts: Record<string, string>, alias: string): string[] {
+  const wanted = alias.trim().toLowerCase();
+  return Object.keys(shortcuts).filter((k) => k.trim().toLowerCase() === wanted);
+}
+
 export class TrashCollectionSettingsTab extends PluginSettingTab {
+  private confirm = confirmAction;
+
   constructor(app: App, private plugin: TrashCollectionPlugin) {
     super(app, plugin);
   }
@@ -31,92 +47,132 @@ export class TrashCollectionSettingsTab extends PluginSettingTab {
     this.refreshDomState();
   }
 
+  /** Saves and rebuilds, for changes that add or remove rows. */
+  private async saveAndUpdate(): Promise<void> {
+    await this.plugin.saveSettings();
+    this.update();
+  }
+
+  /** False when `opened` is no longer live: a sync replaced it while a dialog was up. */
+  private stillCurrent(opened: TrashCollectionSettings): boolean {
+    if (this.plugin.settings === opened) return true;
+    new Notice(CHANGED_ELSEWHERE);
+    return false;
+  }
+
+  async deleteGroup(index: number): Promise<void> {
+    const opened = this.plugin.settings;
+    const group = opened.conditionGroups[index];
+    if (!group) return;
+    const count = group.conditions.length;
+    if (count > 0) {
+      const ok = await this.confirm(this.app, {
+        title: `Delete group ${index + 1}?`,
+        body: `Its ${count === 1 ? "condition" : `${count} conditions`} will be deleted too. This cannot be undone.`,
+        button: "Delete group",
+      });
+      if (!ok || !this.stillCurrent(opened)) return;
+    }
+    const at = opened.conditionGroups.indexOf(group);
+    if (at < 0) return;
+    opened.conditionGroups.splice(at, 1);
+    await this.saveAndUpdate();
+  }
+
+  /** Opens the dialog for a new condition, or for the one at `index`. */
+  private editCondition(groupIndex: number, index?: number): void {
+    const opened = this.plugin.settings;
+    const group = opened.conditionGroups[groupIndex];
+    if (!group) return;
+    const existing = index === undefined ? undefined : group.conditions[index];
+    new ConditionModal(this.app, (condition) => void this.saveCondition(opened, groupIndex, condition, existing), existing).open();
+  }
+
+  async saveCondition(
+    opened: TrashCollectionSettings,
+    groupIndex: number,
+    condition: FrontmatterCondition,
+    replaces?: FrontmatterCondition,
+  ): Promise<void> {
+    if (!this.stillCurrent(opened)) return;
+    const conditions = opened.conditionGroups[groupIndex]?.conditions;
+    if (!conditions) return;
+    const at = replaces ? conditions.indexOf(replaces) : -1;
+    if (at >= 0) conditions[at] = condition;
+    else conditions.push(condition);
+    await this.saveAndUpdate();
+  }
+
+  /** Adds a shortcut, asking first when the alias is already taken. */
+  async addShortcut(alias: string, target: string): Promise<void> {
+    const opened = this.plugin.settings;
+    const taken = sameAlias(opened.shortcuts, alias).filter((k) => opened.shortcuts[k] !== target);
+    if (taken.length > 0) {
+      const ok = await this.confirm(this.app, {
+        title: `Replace shortcut "${taken[0]}"?`,
+        body: `It now stands for "${opened.shortcuts[taken[0]!]}". It will stand for "${target}".`,
+        button: "Replace",
+      });
+      if (!ok || !this.stillCurrent(opened)) return;
+    }
+    // Lookup ignores case, so two spellings of one alias would shadow each other.
+    for (const key of sameAlias(opened.shortcuts, alias)) delete opened.shortcuts[key];
+    opened.shortcuts[alias] = target;
+    await this.saveAndUpdate();
+  }
+
   // One block of definitions per condition group: a header (group mode + delete),
   // the group's conditions as a delete-able list, and an "add condition" row scoped
-  // to that group. Flattened into the main definitions list.
+  // to that group. Flattened into the rules page.
   conditionGroupDefinitions(): SettingDefinitionItem[] {
     const groups = this.plugin.settings.conditionGroups;
     if (groups.length === 0) {
-      return [{ type: "list" as const, emptyState: "No condition groups. Add one to flag notes by frontmatter.", items: [] }];
+      return [{ type: "list" as const, emptyState: "No rules yet. Add a group, then add conditions to it.", items: [] }];
     }
 
     return groups.flatMap((group, gi): SettingDefinitionItem[] => [
       {
         name: `Group ${gi + 1}`,
-        desc: group.mode === "all" ? "Match all conditions in this group (AND)." : "Match any condition in this group (OR).",
+        desc: "Select a condition to edit it.",
         render: (el: Setting): void => {
           el.addDropdown((d) => {
-            d.addOption("all", "Match all (AND)")
-              .addOption("any", "Match any (OR)")
+            d.addOption("all", "All must match")
+              .addOption("any", "Any can match")
               .setValue(group.mode)
               .onChange(async (v) => {
                 group.mode = v as ConditionMode;
-                await this.plugin.saveSettings();
-                this.update();
+                await this.saveAndUpdate();
               });
           }).addExtraButton((b) => {
-            b.setIcon("trash").setTooltip("Delete group").onClick(async () => {
-              this.plugin.settings.conditionGroups.splice(gi, 1);
-              await this.plugin.saveSettings();
-              this.update();
-            });
+            b.setIcon("trash").setTooltip("Delete group").onClick(() => void this.deleteGroup(gi));
           });
         },
       },
       {
         type: "list" as const,
         emptyState: "No conditions in this group.",
-        items: group.conditions.map((c) => ({
-          name: VALUELESS_OPS.includes(c.op)
-            ? `${c.field}  ${OP_LABELS[c.op]}`
-            : `${c.field}  ${OP_LABELS[c.op]}  ${c.value}`,
+        items: group.conditions.map((c, ci) => ({
+          name: describeRule(c),
+          action: () => this.editCondition(gi, ci),
         })),
         onDelete: (index: number) => {
           group.conditions.splice(index, 1);
+          // Rebuild before the write, so a second delete can't use a stale index.
           this.update();
           void this.plugin.saveSettings();
         },
       },
-      {
-        name: "Add condition",
-        render: (el: Setting): void => {
-          let field = "any";
-          let op: FrontmatterOp = "contains";
-          let value = "";
-          el.addText((t) => {
-            t.setPlaceholder('field (or "any")').setValue("any")
-              .onChange((v) => { field = v.trim() || "any"; });
-          }).addDropdown((d) => {
-            for (const o of Object.keys(OP_LABELS) as FrontmatterOp[]) d.addOption(o, OP_LABELS[o]);
-            d.onChange((v) => { op = v as FrontmatterOp; });
-          }).addText((t) => {
-            t.setPlaceholder("[[Unique Notes]]").onChange((v) => { value = v.trim(); });
-          }).addButton((b) => {
-            b.setIcon("plus").onClick(async () => {
-              // Presence operators need no value; everything else does.
-              if (!VALUELESS_OPS.includes(op) && !value) return;
-              group.conditions.push({ field, op, value: VALUELESS_OPS.includes(op) ? "" : value });
-              await this.plugin.saveSettings();
-              this.update();
-            });
-          });
-        },
-      },
+      { name: "Add condition", action: () => this.editCondition(gi) },
     ]);
   }
 
-  getSettingDefinitions(): SettingDefinitionItem[] {
+  private exclusionDefinitions(): SettingDefinitionItem[] {
     const settings = () => this.plugin.settings;
-    const s = settings();
-    const pass2 = () => settings().pass2Enabled;
-    const saveAndUpdate = async () => {
-      await this.plugin.saveSettings();
-      this.update();
-    };
 
     /** A list of strings with delete, and an add button that prompts for one. */
     const stringList = (
       heading: string,
+      add: string,
       emptyState: string,
       values: () => string[],
       field: PromptField,
@@ -128,52 +184,22 @@ export class TrashCollectionSettingsTab extends PluginSettingTab {
       items: values().map((name) => ({ name })),
       onDelete: (index) => {
         values().splice(index, 1);
-        void saveAndUpdate();
+        void this.saveAndUpdate();
       },
       addItem: {
-        name: `Add to "${heading.toLowerCase()}"`,
-        action: () => new PromptModal(this.app, heading, [field], ([raw]) => {
+        name: add,
+        action: () => new PromptModal(this.app, add, [field], ([raw]) => {
           const value = normalize(raw!);
           if (values().includes(value)) return;
           values().push(value);
-          void saveAndUpdate();
+          void this.saveAndUpdate();
         }).open(),
       },
     });
 
     return [
-      { type: "group", heading: "Detection", items: [
-        { name: "Age field", desc: "Which date to use when checking if a note is old enough.",
-          control: { type: "dropdown", key: "ageField",
-            options: { ctime: "File created (built-in)", mtime: "File modified (built-in)", frontmatter: "Frontmatter key →" } } },
-        { name: "Frontmatter date key", desc: "The frontmatter key to read the date from (e.g. date-created).",
-          visible: () => settings().ageField === "frontmatter",
-          control: { type: "text", key: "ageFrontmatterKey" } },
-        { name: "Age threshold", desc: "Only include notes older than this amount.",
-          control: { type: "number", key: "orphanAge", min: 0, defaultValue: DEFAULT_SETTINGS.orphanAge } },
-        { name: "Age unit",
-          control: { type: "dropdown", key: "orphanAgeUnit", options: { minutes: "Minutes", hours: "Hours", days: "Days" } } },
-        { name: "Combine groups",
-          desc: '"Any" flags a note matching at least one group or the orphan check (OR). "All" requires every group and the orphan check (AND).',
-          control: { type: "dropdown", key: "conditionMode", options: { any: "Any group (OR)", all: "All groups (AND)" } } },
-        { name: "Orphan check", desc: "Flag notes with no incoming links.",
-          control: { type: "toggle", key: "checkOrphan" } },
-        { name: "Strict orphan", desc: "Also require no outgoing links (ignoring placeholder link targets from the conditions).",
-          visible: () => settings().checkOrphan,
-          control: { type: "toggle", key: "orphanRequiresNoOutgoing" } },
-      ] },
-
-      { type: "page", name: "Frontmatter conditions",
-        desc: 'Flag notes by frontmatter rules, in groups. Use "any" as the field to match any key.',
-        items: [
-          ...this.conditionGroupDefinitions(),
-          { name: "Add group", action: () => {
-            this.plugin.settings.conditionGroups.push({ mode: "all", conditions: [] });
-            void saveAndUpdate();
-          } },
-        ] },
-
-      stringList("Excluded folders", "No folders excluded.", () => settings().excludeFolders,
+      stringList("Skipped folders", "Add folder", "None. Notes in a folder listed here are never offered.",
+        () => settings().excludeFolders,
         { label: "Folder", placeholder: "Folder path…", suggest: (input, pick) => {
           const suggest = new FolderSuggest(this.app, input);
           suggest.onSelect((folder) => { pick(folder.path); suggest.close(); });
@@ -183,47 +209,82 @@ export class TrashCollectionSettingsTab extends PluginSettingTab {
           const base = normalizePath(raw);
           return base === "/" ? "/" : `${base}/`;
         }),
-      stringList("Excluded notes", "No notes excluded.", () => settings().excludeNotes,
+      stringList("Skipped notes", "Add note", "None. A note listed here is never offered.",
+        () => settings().excludeNotes,
         { label: "Note", placeholder: "Note path…", suggest: (input, pick) => {
           const suggest = new NoteSuggest(this.app, input);
           suggest.onSelect((file) => { pick(file.path); suggest.close(); });
           return suggest;
         } }),
-      stringList("Excluded frontmatter keys (skipped when true)", "No keys.", () => settings().excludeFrontmatterKeys,
-        { label: "Key", placeholder: "permanent" }),
-      stringList("Excluded frontmatter values (skipped when contained)", "No values.", () => settings().excludeFrontmatterValues,
-        { label: "Value", placeholder: "[[Home]]" }),
+      stringList("Skip when a property is true", "Add key",
+        "None. Add a property name, such as keep, to skip notes where it is true or yes.",
+        () => settings().excludeFrontmatterKeys,
+        { label: "Property name", placeholder: "keep" }),
+      stringList("Skip when a property contains", "Add value",
+        "None. Add text, such as evergreen, to skip notes with any property containing it.",
+        () => settings().excludeFrontmatterValues,
+        { label: "Text", placeholder: "evergreen" }),
+    ];
+  }
 
-      { type: "group", heading: "Startup notification", items: [
-        { name: "Show notification on launch",
-          desc: "Pop up a notice when there are notes to review. Disable if you prefer the code block widget.",
-          control: { type: "toggle", key: "notifyEnabled" } },
-        { name: "Notify at most every (days)", desc: "0 = notify every launch.",
-          visible: () => settings().notifyEnabled,
-          control: { type: "number", key: "notifyIntervalDays", min: 0, defaultValue: DEFAULT_SETTINGS.notifyIntervalDays } },
+  getSettingDefinitions(): SettingDefinitionItem[] {
+    // What is live are defaults, and no edit would be saved.
+    if (this.plugin.settingsUnreadable) {
+      return [{
+        name: "Settings can't be read",
+        desc: "The settings file exists but couldn't be read, so settings are hidden and no notes are listed. Reload the plugin once the file has synced.",
+        render: warn,
+      }];
+    }
+
+    const settings = () => this.plugin.settings;
+    const s = settings();
+    const linking = () => settings().pass2Enabled;
+    const byProperty = () => linking() && settings().pass2Action.type === "add-frontmatter";
+    const kept = Object.keys(s.keptNotes).filter((path) => isSnoozed(s, path)).length;
+
+    return [
+      { type: "group", heading: "What to review", items: [
+        { name: "Notes nothing links to", desc: "Offer notes that no other note links to.",
+          control: { type: "toggle", key: "checkOrphan" } },
+        { name: "Only if they also link to nothing",
+          desc: "Leave out notes that link to another note. Links named in your property rules don't count.",
+          visible: () => settings().checkOrphan,
+          control: { type: "toggle", key: "orphanRequiresNoOutgoing" } },
+        { name: "Minimum age", desc: "Only offer notes older than this.",
+          control: { type: "number", key: "orphanAge", min: 0, defaultValue: DEFAULT_SETTINGS.orphanAge } },
+        { name: "Age unit",
+          control: { type: "dropdown", key: "orphanAgeUnit", options: { minutes: "Minutes", hours: "Hours", days: "Days" } } },
+        { name: "Measure age from",
+          control: { type: "dropdown", key: "ageField",
+            options: { ctime: "Date created", mtime: "Date last changed", frontmatter: "A date property" } } },
+        { name: "Date property", desc: "The property holding the date. Notes without it use the date created.",
+          visible: () => settings().ageField === "frontmatter",
+          control: { type: "text", key: "ageFrontmatterKey", placeholder: "created" } },
       ] },
 
-      { type: "group", heading: "Widget", items: [
-        { name: "Max items shown",
-          desc: 'How many notes to list in the code block widget. 0 = show all. Override per block with "maxItems: 3" in the block body.',
-          control: { type: "number", key: "blockMaxItems", min: 0, defaultValue: DEFAULT_SETTINGS.blockMaxItems } },
-      ] },
-
-      { type: "group", heading: "Review mode", items: [
-        { name: "Two-pass review",
-          desc: "Pass 1: swipe to trash or keep. Pass 2: categorize kept notes by linking them.",
+      { type: "group", heading: "Review", items: [
+        { name: "Link kept notes",
+          desc: "After the review, go through the notes you kept and link each one to another note.",
           control: { type: "toggle", key: "pass2Enabled" } },
-        { name: "Action", desc: "What to do with the chosen note for each kept file.", visible: pass2,
+        { name: "How to link", visible: linking,
           control: { type: "dropdown", key: "pass2Action.type",
-            options: { "replace-link": "Replace a link in the note body", "add-frontmatter": "Set a frontmatter key" } } },
-        { name: "Link to replace", desc: "Wikilink placeholder to swap out, e.g. [[Unique Notes]]. Also replaced when it is in a list property.",
-          visible: pass2,
-          control: { type: "text", key: "pass2Action.findLink" } },
-        { name: "Frontmatter key", desc: 'Key to set to the chosen wikilink, e.g. "up".',
-          visible: () => pass2() && settings().pass2Action.type === "add-frontmatter",
-          control: { type: "text", key: "pass2Action.frontmatterKey" } },
-        { type: "page", name: "Shortcuts", desc: 'Short aliases for note names in pass 2, e.g. "ref" → "Reference".',
-          visible: pass2,
+            options: { "replace-link": "Replace a link in the note", "add-frontmatter": "Set a property" } } },
+        { name: "Link to replace",
+          desc: "The link to swap for the note you choose, such as [[Inbox]]. When setting a property, it is replaced in list values.",
+          visible: linking,
+          control: { type: "text", key: "pass2Action.findLink", placeholder: "[[Inbox]]" } },
+        { name: "Link to replace is required", desc: "Until it is filled in, linking changes nothing.",
+          visible: () => linking() && settings().pass2Action.type === "replace-link" && !settings().pass2Action.findLink.trim(),
+          render: warn },
+        { name: "Property to set", desc: 'The property that gets the link, such as "parent".',
+          visible: byProperty,
+          control: { type: "text", key: "pass2Action.frontmatterKey", placeholder: "parent" } },
+        { name: "Property to set is required", desc: "Until it is filled in, linking changes nothing.",
+          visible: () => byProperty() && !settings().pass2Action.frontmatterKey.trim(),
+          render: warn },
+        { type: "page", name: "Shortcuts", desc: 'Short names for notes you link to often, such as "ref" for "Reference".',
+          visible: linking,
           items: [{
             type: "list",
             emptyState: "No shortcuts.",
@@ -231,19 +292,67 @@ export class TrashCollectionSettingsTab extends PluginSettingTab {
             onDelete: (index) => {
               const alias = Object.keys(settings().shortcuts)[index];
               if (alias) delete settings().shortcuts[alias];
-              void saveAndUpdate();
+              void this.saveAndUpdate();
             },
             addItem: {
               name: "Add shortcut",
               action: () => new PromptModal(this.app, "Add shortcut",
-                [{ label: "Alias" }, { label: "Note name" }],
-                ([alias, target]) => {
-                  settings().shortcuts[alias!] = target!;
-                  void saveAndUpdate();
-                }).open(),
+                [
+                  { label: "Shortcut", placeholder: "ref" },
+                  { label: "Note", placeholder: "Note name…", suggest: (input, pick) => {
+                    const suggest = new NoteSuggest(this.app, input);
+                    suggest.onSelect((file) => { pick(this.app.metadataCache.fileToLinktext(file, "")); suggest.close(); });
+                    return suggest;
+                  } },
+                ],
+                ([alias, target]) => void this.addShortcut(alias!, target!),
+                { validate: ([alias]) => alias === "__proto__" ? "Choose another shortcut." : null },
+              ).open(),
             },
           }] },
+        { name: "Days before a kept note returns",
+          desc: "Reviews skip a note you keep for this long. 0 = offer it again next time.",
+          control: { type: "number", key: "keepSnoozeDays", min: 0, defaultValue: DEFAULT_SETTINGS.keepSnoozeDays } },
+        { name: "Kept notes being skipped",
+          desc: `${kept === 0 ? "None" : kept === 1 ? "1 note" : `${kept} notes`}. Clearing lets reviews offer them again.`,
+          render: (el: Setting): void => {
+            el.addButton((b) => {
+              b.setButtonText("Clear").setDisabled(kept === 0).onClick(async () => {
+                settings().keptNotes = {};
+                await this.saveAndUpdate();
+              });
+            });
+          } },
       ] },
+
+      { type: "group", heading: "Notifications", items: [
+        { name: "Notify when Obsidian starts", desc: "Show a notice when there are notes to review.",
+          control: { type: "toggle", key: "notifyEnabled" } },
+        { name: "Days between notices", desc: "0 = every time Obsidian starts.",
+          visible: () => settings().notifyEnabled,
+          control: { type: "number", key: "notifyIntervalDays", min: 0, defaultValue: DEFAULT_SETTINGS.notifyIntervalDays } },
+      ] },
+
+      { type: "group", heading: "List inside a note", items: [
+        { name: "Notes shown in the list",
+          desc: 'Add a ```trash-collection code block to any note to list notes to review there. 0 = show all. A line such as "maxItems: 3" inside the block overrides this.',
+          control: { type: "number", key: "blockMaxItems", min: 0, defaultValue: DEFAULT_SETTINGS.blockMaxItems } },
+      ] },
+
+      { type: "page", name: "Property rules", desc: "Also offer notes based on their properties (frontmatter).",
+        items: [
+          { name: "Combine groups",
+            desc: '"Any" offers a note that matches one group, or that nothing links to. "All" requires every group, and no links if that option is on.',
+            control: { type: "dropdown", key: "conditionMode", options: { any: "Any", all: "All" } } },
+          ...this.conditionGroupDefinitions(),
+          { name: "Add group", action: () => {
+            this.plugin.settings.conditionGroups.push({ mode: "all", conditions: [] });
+            void this.saveAndUpdate();
+          } },
+        ] },
+
+      { type: "page", name: "Exclusions", desc: "Folders, notes and properties that are never offered.",
+        items: this.exclusionDefinitions() },
     ];
   }
 }

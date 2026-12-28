@@ -21,22 +21,51 @@ export class FileSuggest extends AbstractInputSuggest<TFile> {
   }
 
   getSuggestions(query: string): TFile[] {
-    const q = query.toLowerCase().trim();
-    if (!q) return [];
-    const resolved = resolveAlias(this.shortcuts, q) ?? q;
+    const typed = query.trim();
+    if (!typed) return this.shortcutTargets();
+
+    const alias = resolveAlias(this.shortcuts, typed);
+    const aliased = alias === null ? null : this.lookup(alias);
+    const q = (alias ?? typed).toLowerCase();
+    const rank = (f: TFile) => {
+      if (f === aliased) return 0;
+      const name = f.basename.toLowerCase();
+      if (name === q) return 1;
+      return name.startsWith(q) ? 2 : 3;
+    };
     return this.app.vault
       .getMarkdownFiles()
-      .filter((f) => f.basename.toLowerCase().includes(resolved.toLowerCase()))
-      .sort((a, b) => a.basename.localeCompare(b.basename))
+      .filter((f) => f !== this.exclude && (f === aliased || f.basename.toLowerCase().includes(q)))
+      .sort((a, b) => rank(a) - rank(b) || a.basename.localeCompare(b.basename))
       .slice(0, 8);
   }
 
-  renderSuggestion(file: TFile, el: HTMLElement) {
-    el.createSpan({ text: file.basename });
-    if (file.parent?.name && file.parent.name !== "/") {
-      el.createSpan({ cls: "tc-suggest-path", text: ` · ${file.parent.name}` });
-    }
+  private lookup(target: string): TFile | null {
+    const file = this.app.metadataCache.getFirstLinkpathDest(target, this.exclude?.path ?? "");
+    return file && file !== this.exclude ? file : null;
   }
+
+  /** Offered before anything is typed: the notes the shortcuts stand for. */
+  private shortcutTargets(): TFile[] {
+    const files = Object.keys(this.shortcuts)
+      .map((key) => {
+        const target = resolveAlias(this.shortcuts, key);
+        return target === null ? null : this.lookup(target);
+      })
+      .filter((f): f is TFile => f !== null);
+    return [...new Set(files)].slice(0, 8);
+  }
+
+  renderSuggestion(file: TFile, el: HTMLElement) {
+    renderNote(file, el);
+  }
+}
+
+/** The note's name, with its folder unless it is in none. */
+function renderNote(file: TFile, el: HTMLElement) {
+  el.createSpan({ text: file.basename });
+  const folder = file.parent?.path;
+  if (folder && folder !== "/") el.createSpan({ cls: "tc-suggest-path", text: ` · ${folder}` });
 }
 
 export class FolderSuggest extends AbstractInputSuggest<TFolder> {
@@ -66,7 +95,6 @@ export class NoteSuggest extends AbstractInputSuggest<TFile> {
   }
 
   renderSuggestion(file: TFile, el: HTMLElement) {
-    el.createSpan({ text: file.basename });
-    el.createSpan({ cls: "tc-suggest-path", text: ` · ${file.parent?.path ?? ""}` });
+    renderNote(file, el);
   }
 }

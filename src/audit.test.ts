@@ -19,7 +19,7 @@ void test("clearing a number field falls back to its default, not 0", () => {
   const tab = Object.create(TrashCollectionSettingsTab.prototype) as TrashCollectionSettingsTab;
   Object.assign(tab, { plugin: { settings: migrateSettings(null) }, app: {} });
   const numbers = controls(tab.getSettingDefinitions()).filter((c) => c.type === "number");
-  assert.equal(numbers.length, 3);
+  assert.equal(numbers.length, 4);
   for (const control of numbers) {
     assert.equal(control.defaultValue, DEFAULT_SETTINGS[control.key as "orphanAge"], control.key);
   }

@@ -1,10 +1,10 @@
 # Obsidian Trash Collection
 
-A triage plugin for Obsidian that surfaces notes that have gone stale — orphans, uncategorized drafts, or anything matching your own frontmatter rules — and lets you delete or categorize them in a single pass.
+A triage plugin for Obsidian that surfaces notes that have gone stale — orphans, uncategorized drafts, or anything matching your own frontmatter rules — and lets you delete or link them in a single pass.
 
 ## What it does
 
-Trash Collection periodically scans your vault for notes that meet configurable conditions (no incoming links, a placeholder `up` value, a flagged frontmatter key, etc.) and shows them to you for review. You swipe or click to trash each one or keep it; kept notes can optionally go through a second pass where you link them to a parent note.
+Trash Collection periodically scans your vault for notes that meet configurable conditions (nothing links to them, a property is empty or still holds a placeholder, etc.) and shows them to you for review. You swipe or click to trash each one or keep it; a kept note is not offered again for a while, and can optionally be linked to another note.
 
 ## Installation
 
@@ -15,7 +15,7 @@ Manual install: build (`npm run build`) or download a release, copy `main.js`, `
 ### Opening the triage modal
 
 - **Ribbon icon** (trash can) — opens the review modal
-- **Command palette** → "Trash collection: Review orphan notes"
+- **Command palette** → "Trash collection: Review stale notes"
 - **Startup notification** — optional notice on launch when candidates exist; click it to open triage
 
 ### Code block widget
@@ -27,7 +27,7 @@ Embed a live candidate list in any note:
 ```
 ````
 
-The widget lists all current candidates with Delete and Categorize buttons. It updates when settings or notes change. The trash button asks first and keeps attachments; swiping in the review modal does not ask, unless Obsidian's **Deleted files** setting is **Permanently delete**, where every deletion asks and cannot be undone.
+The widget lists all current candidates with buttons to delete or link each note. It updates when settings or notes change. The trash button asks first and keeps attachments; swiping in the review modal does not ask, unless Obsidian's **Deleted files** setting is **Permanently delete**, where every deletion asks and cannot be undone.
 
 Override the max items per block:
 
@@ -43,73 +43,75 @@ Each card shows the note name, age, frontmatter properties, and a body preview. 
 
 Nothing is listed while Obsidian is still indexing links. This relies on internal parts of Obsidian; if a future version changes them, the plugin lists nothing and says so.
 
-### Categorize (Pass 2)
+### Linking kept notes (Pass 2)
 
-When **Two-pass review** is enabled, kept notes proceed to a second pass where you type a note name and the plugin either:
+When **Link kept notes** is on (off by default), kept notes proceed to a second pass where you type a note name and the plugin either:
 
-- **Replaces a link** in the note body — swaps a placeholder wikilink (e.g. `[[Unique Notes]]`) with the note you choose
-- **Sets a frontmatter key** — writes the chosen note as the value of a key (e.g. `up`). A list keeps its values and gains the new one; only placeholders are replaced (the **Link to replace** value, or a wikilink used in a `contains`/`equals` condition on that key)
+- **Replaces a link** in the note body — swaps a placeholder wikilink (e.g. `[[Inbox]]`) with the note you choose
+- **Sets a property** — writes the chosen note as the value of a property (e.g. `parent`). A list keeps its values and gains the new one; only placeholders are replaced (the **Link to replace** value, or a wikilink used in a `contains`/`equals` condition on that key)
 
-Type a shortcut alias (configured in settings) to quickly resolve common parent notes without typing the full name.
+Type a shortcut (configured in settings) to pick a frequently used note without typing its full name.
 
 ## Configuration
 
-### Detection
+### What to review
 
 | Setting | Description |
 |---|---|
-| Age field | Which date to use: file created, file modified, or a frontmatter key |
-| Age threshold | Only flag notes older than this (minutes / hours / days) |
-| Combine groups | **Any (OR)** — flag if any group (or the orphan check) matches. **All (AND)** — require every group and the orphan check. |
-| Orphan check | Flag notes with no incoming wikilinks |
-| Strict orphan | Require no outgoing links either (ignoring placeholder link targets). On by default. |
-| Frontmatter conditions | One or more **condition groups** (see below) |
+| Notes nothing links to | Offer notes that no other note links to |
+| Only if they also link to nothing | Leave out notes that link to another note (links named in property rules don't count). On by default. |
+| Minimum age / Age unit | Only offer notes older than this (minutes / hours / days) |
+| Measure age from | Date created, date last changed, or a date property |
 
-#### Frontmatter conditions
+### Review
 
-Conditions are organized into **groups**. Each group has its own match mode — **Match any (OR)** or **Match all (AND)** — and the groups are then combined by the top-level **Combine groups** setting. This two-level structure lets you mix OR and AND in a single rule.
+| Setting | Description |
+|---|---|
+| Link kept notes | After the review, link each kept note to another note. Off by default. |
+| How to link | **Replace a link in the note** or **Set a property** |
+| Link to replace | The link swapped for the chosen note. Required when replacing a link. |
+| Property to set | Required when setting a property |
+| Shortcuts | Short names for notes you link to often, e.g. `ref` for `Reference`. Case is ignored. |
+| Days before a kept note returns | Default 30. 0 = offer it again next time. |
+| Kept notes being skipped | How many there are, and a button to clear the list |
 
-Each condition inside a group has three parts:
+### Notifications
 
-- **Field** — a frontmatter key to check (e.g. `up`, `status`) or `any` to check all fields
-- **Operator** — `contains`, `doesn't contain`, `equals`, `doesn't equal`, `is filled in`, `is empty`
-- **Value** — the string to match (e.g. `[[Unique Notes]]`, `draft`, `true`). Ignored for `is filled in` / `is empty`, which only test whether the field has a value.
+A notice when Obsidian starts and there are notes to review, at most once every chosen number of days (0 = every start).
 
-**Example** — treat a note as trash if it's uncategorized *or* still holds a placeholder link. Set **Combine groups: Any (OR)** and add two groups:
+### List inside a note
 
-- **Group 1 — Match all (AND):** `instance-of is empty` · `part-of is empty`
-- **Group 2 — Match any (OR):** `instance-of contains [[Unique Notes]]` · `part-of contains [[Unique Notes]]`
+**Notes shown in the list** — how many notes a `trash-collection` code block shows. 0 = show all. Override per block with `maxItems: N` in the block body.
 
-A note is flagged when *both* `instance-of` and `part-of` are empty, **or** when *either* one still points at `[[Unique Notes]]`.
+### Property rules
 
-In strict orphan mode, `contains` values written as `[[wikilinks]]` are treated as placeholders: links to them don't count as real connections. Property names match regardless of case. A condition with a blank value never matches.
+Also offer notes based on their properties (frontmatter). Conditions are organized into **groups**. In each group either **All must match** or **Any can match**, and the groups are then combined by **Combine groups**: **Any** offers a note that matches one group, or that nothing links to; **All** requires every group, and no links if that option is on.
 
-With the frontmatter age field, dates can be `YYYY-MM-DD` (or with `/`), optionally with a time, `YYYYMMDD`, `YYYYMMDDHHmm`, `YYYYMMDDHHmmss` or milliseconds since 1970. Without a time zone they are local time. Anything else falls back to the file's creation date.
+Each condition has three parts. Select one to edit it.
+
+- **Property** — the property to check (e.g. `status`), or empty to check all of them
+- **Condition** — `contains`, `doesn't contain`, `equals`, `doesn't equal`, `is filled in`, `is empty`
+- **Value** — the text to match (e.g. `[[Inbox]]`, `draft`, `true`). Not used for `is filled in` / `is empty`.
+
+**Example** — offer a note that has no category *or* still holds a placeholder link. Set **Combine groups** to **Any** and add two groups:
+
+- **Group 1, all must match:** `type is empty` · `topic is empty`
+- **Group 2, any can match:** `type contains [[Inbox]]` · `topic contains [[Inbox]]`
+
+With **Only if they also link to nothing** on, `contains` values written as `[[wikilinks]]` are treated as placeholders: links to them don't count as real connections. Property names match regardless of case. A condition with a blank value never matches.
+
+With a date property, dates can be `YYYY-MM-DD` (or with `/`), optionally with a time, `YYYYMMDD`, `YYYYMMDDHHmm`, `YYYYMMDDHHmmss` or milliseconds since 1970. Without a time zone they are local time. Anything else falls back to the file's creation date.
 
 ### Exclusions
 
 | Setting | Description |
 |---|---|
-| Exclude folders | Skip all notes under these folder paths |
-| Exclude notes | Skip specific notes by path |
-| Exclude by frontmatter key | Skip notes where any of these keys (in any case) is `true` or `yes`, or a list containing one |
-| Exclude by frontmatter value | Skip notes where any frontmatter value, however deeply nested, contains these strings |
+| Skipped folders | Skip all notes under these folder paths |
+| Skipped notes | Skip specific notes by path |
+| Skip when a property is true | Skip notes where any of these properties (in any case) is `true` or `yes`, or a list containing one |
+| Skip when a property contains | Skip notes where any property value, however deeply nested, contains this text |
 
 Excluded notes and folders follow renames and moves made while the plugin is running.
-
-### Widget
-
-**Max items shown** — how many notes the code block widget shows globally. 0 = show all. Override per block with `maxItems: N` in the block body.
-
-### Review mode
-
-**Two-pass review** — enable to add the categorize step after triage. Disable for delete-only review.
-
-**Action** (when two-pass is on):
-- **Replace a link in the note body** — specify the placeholder wikilink to swap out
-- **Set a frontmatter key** — specify the key to write the chosen note into
-
-**Shortcuts** — short aliases for common parent note names used in pass 2. For example, alias `ref` → `Reference` so typing `ref` in the pass 2 input resolves to `[[Reference]]`.
 
 ## Public API
 

@@ -141,8 +141,19 @@
   border-color: var(--text-accent);
 }
 .tc-suggest-path {
-  color: var(--text-faint);
+  color: var(--text-muted);
   font-size: 0.85em;
+}
+.tc-settings-warning .setting-item-name {
+  color: var(--text-error);
+}
+.tc-settings-error {
+  color: var(--text-error);
+  font-size: var(--font-ui-small);
+  margin-bottom: var(--size-4-2);
+}
+.tc-settings-error:empty {
+  display: none;
 }
 .tc-swipe-hint {
   text-align: center;
