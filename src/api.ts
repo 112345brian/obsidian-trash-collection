@@ -5,6 +5,7 @@ export const API_VERSION = 1 as const;
 
 export interface TrashCollectionApi {
   readonly version: typeof API_VERSION;
+  /** Empty while Obsidian is indexing or the settings file is unreadable. */
   getCandidates(): TFile[];
   openTriage(): Promise<void>;
 }
