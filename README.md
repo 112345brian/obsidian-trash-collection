@@ -20,7 +20,7 @@ Manual install: build (`npm run build`) or download a release, copy `main.js`, `
 
 ### Code block widget
 
-Embed a live candidate list in any note:
+Embed a live candidate list in any note: A note that holds the widget is never listed.
 
 ````
 ```trash-collection

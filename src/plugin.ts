@@ -7,6 +7,7 @@ import { TriageModal } from "./TriageModal";
 import { TrashCollectionBlock } from "./TrashCollectionBlock";
 import { type TrashCollectionApi, API_VERSION } from "./api";
 import { migrateSettings } from "./migrate";
+import { WidgetHosts } from "./widgetHosts";
 
 const UNREADABLE_MESSAGE =
   "Trash Collection couldn't read its settings file, so it is not saving changes or listing notes. Reload the plugin once the file has synced.";
@@ -78,13 +79,26 @@ export default class TrashCollectionPlugin extends Plugin {
       this.refreshWhenIndexed();
       return [];
     }
-    return getCandidates(this.app, this.settings);
+    return getCandidates(this.app, this.settings).filter((file) => this.hosts.state(file) === "clear");
+  }
+
+  private widgetHosts?: WidgetHosts;
+  private get hosts() {
+    return this.widgetHosts ??= new WidgetHosts(this.app, () => this.events.trigger("settings-changed"));
+  }
+
+  /** Reads the notes that might hold the widget, so the list is complete. */
+  private async readWidgetHosts() {
+    this.candidates();
+    await this.hosts.settle();
   }
 
   /** Whether a note listed earlier still qualifies. */
   recheck(file: TFile): "ok" | "no" | "indexing" {
     if (!this.unreadable && !isIndexingComplete(this.app)) return "indexing";
-    return this.candidates().includes(file) ? "ok" : "no";
+    if (this.candidates().includes(file)) return "ok";
+    // Edited since it was listed, and not read again yet.
+    return this.hosts.state(file) === "unknown" ? "indexing" : "no";
   }
 
   /** Open views got an empty list; have them ask again. */
@@ -116,6 +130,7 @@ export default class TrashCollectionPlugin extends Plugin {
       new Notice(canDetectIndexing(this.app) ? "Still indexing links. Try again in a moment." : INDEXING_UNKNOWN_MESSAGE);
       return;
     }
+    await this.readWidgetHosts();
     const candidates = this.candidates();
     if (candidates.length === 0) {
       new Notice("No orphan notes to review.");
@@ -130,6 +145,7 @@ export default class TrashCollectionPlugin extends Plugin {
     const intervalMs = notifyIntervalDays * 86_400_000;
     if (Date.now() - lastNotified < intervalMs) return;
 
+    await this.readWidgetHosts();
     const candidates = this.candidates();
     if (candidates.length === 0) return;
 
