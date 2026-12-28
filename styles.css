@@ -162,15 +162,15 @@
   overflow: hidden;
 }
 .tc-block-empty {
-  padding: 12px 14px;
-  font-size: 0.85em;
-  color: var(--text-faint);
-  font-style: italic;
+  padding: 8px 14px;
+  font-size: var(--font-ui-smaller);
+  color: var(--text-muted);
 }
 .tc-block-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 8px;
   padding: 8px 14px;
   background: var(--background-secondary);
   border-bottom: 1px solid var(--background-modifier-border);
@@ -180,8 +180,10 @@
   color: var(--text-muted);
   font-weight: 600;
 }
-.tc-block-review-btn {
-  font-size: 0.78em;
+/* The element in these selectors outranks Obsidian's `button:not(.clickable-icon)`. */
+.tc-block button.tc-block-review-btn {
+  flex-shrink: 0;
+  font-size: var(--font-ui-smaller);
   padding: 3px 10px;
   border-radius: var(--radius-m);
   border: 1px solid var(--background-modifier-border);
@@ -190,8 +192,12 @@
   cursor: pointer;
   font-family: inherit;
 }
-.tc-block-review-btn:hover {
+.tc-block button.tc-block-review-btn:hover {
   background: var(--background-modifier-hover);
+}
+.tc-block-list--scroll {
+  max-height: min(60vh, 480px);
+  overflow-y: auto;
 }
 .tc-block-row {
   display: flex;
@@ -207,7 +213,16 @@
   flex: 1;
   min-width: 0;
 }
-.tc-block-row-title {
+.tc-block button.tc-block-row-title {
+  display: block;
+  width: 100%;
+  height: auto;
+  padding: 0;
+  border: none;
+  background: transparent;
+  box-shadow: none;
+  text-align: start;
+  font-family: inherit;
   font-size: 0.9em;
   font-weight: 600;
   color: var(--text-normal);
@@ -216,25 +231,30 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.tc-block-row-title:hover {
+.tc-block button.tc-block-row-title:hover {
   color: var(--text-accent);
   text-decoration: underline;
 }
+/* Inset, so the clipping title and the scrolling list cannot cut the ring off. */
+.tc-block button:focus-visible {
+  box-shadow: inset 0 0 0 2px var(--background-modifier-border-focus);
+}
 .tc-block-row-meta {
-  font-size: 0.75em;
-  color: var(--text-faint);
+  font-size: var(--font-ui-smaller);
+  color: var(--text-muted);
 }
 .tc-block-meta-sep {
   margin: 0 3px;
 }
 .tc-block-row-btns {
   display: flex;
-  gap: 5px;
+  gap: 8px;
   flex-shrink: 0;
 }
-.tc-block-btn {
+.tc-block button.tc-block-btn {
   display: flex;
   align-items: center;
+  justify-content: center;
   gap: 4px;
   padding: 3px 8px;
   border-radius: var(--radius-s);
@@ -242,23 +262,61 @@
   background: var(--background-primary);
   color: var(--text-muted);
   cursor: pointer;
-  font-size: 0.78em;
+  font-size: var(--font-ui-smaller);
   font-family: inherit;
 }
 .tc-block-btn svg { width: 12px; height: 12px; }
-.tc-block-btn-cat:hover {
+.tc-block button.tc-block-btn-cat:hover {
   background: var(--background-modifier-hover);
   color: var(--text-normal);
 }
-.tc-block-btn-del:hover {
-  background: var(--background-modifier-error);
+/* --background-modifier-error is solid red, which would hide a red icon. */
+.tc-block button.tc-block-btn-del:hover,
+.tc-block button.tc-block-btn-del:active {
+  background: var(--background-modifier-hover);
   color: var(--text-error);
   border-color: var(--text-error);
 }
-.tc-block-overflow {
+.tc-block button.tc-block-overflow {
+  display: block;
+  width: 100%;
+  height: auto;
   padding: 6px 14px;
-  font-size: 0.75em;
-  color: var(--text-faint);
-  font-style: italic;
+  border: none;
   border-top: 1px solid var(--background-modifier-border);
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  cursor: pointer;
+  font-family: inherit;
+  font-size: var(--font-ui-smaller);
+  color: var(--text-muted);
+}
+.tc-block button.tc-block-overflow:hover {
+  background: var(--background-modifier-hover);
+  color: var(--text-normal);
+}
+
+/* Phones: full-size touch targets, icon-only row buttons, wrapping titles. */
+.is-mobile .tc-block button {
+  min-height: var(--touch-size-m, 44px);
+}
+.is-mobile .tc-block button.tc-block-btn {
+  min-width: var(--touch-size-m, 44px);
+}
+.is-mobile .tc-block-btn span {
+  display: none;
+}
+.is-mobile .tc-block-btn svg { width: 18px; height: 18px; }
+.is-mobile .tc-block button.tc-block-row-title {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+/* ── confirm dialog ─────────────────────────────────────────────────────── */
+/* A long note name wraps, clear of the close button. */
+.tc-confirm .modal-title {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  padding-inline-end: var(--size-4-8);
 }

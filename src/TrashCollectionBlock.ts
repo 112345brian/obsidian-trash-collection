@@ -2,7 +2,7 @@ import { App, Events, MarkdownRenderChild, TFile, debounce, setIcon } from "obsi
 import type { TrashCollectionSettings } from "./settings";
 import { getAge } from "./candidates";
 import { confirmTrash } from "./ConfirmModal";
-import { noticeNotTrashed, trashNote, type Recheck } from "./trash";
+import { deletionIsPermanent, noticeNotTrashed, trashNote, type Recheck } from "./trash";
 import { TriageModal } from "./TriageModal";
 import type { Keeper } from "./snooze";
 
@@ -40,6 +40,8 @@ export class TrashCollectionBlock extends MarkdownRenderChild {
   }
 
   private render() {
+    // Every vault or metadata change redraws; don't send a scrolled list to the top.
+    const scrolled = this.containerEl.querySelector(".tc-block-list")?.scrollTop ?? 0;
     this.containerEl.empty();
     const settings = this.getSettings();
     const candidates = this.listCandidates();
@@ -63,21 +65,23 @@ export class TrashCollectionBlock extends MarkdownRenderChild {
     });
     const reviewBtn = header.createEl("button", { cls: "tc-block-review-btn" });
     reviewBtn.textContent = "Review all";
-    reviewBtn.addEventListener("click", () => {
+    const reviewAll = () => {
       new TriageModal(this.app, candidates, settings, this.recheck, "pass1", this.keeper).open();
-    });
+    };
+    reviewBtn.addEventListener("click", reviewAll);
 
     const list = root.createDiv({ cls: "tc-block-list" });
+    // With no limit, the list scrolls in place instead of stretching the note.
+    if (effectiveMax === 0) list.addClass("tc-block-list--scroll");
     for (const file of shown) {
       this.renderRow(list, file, settings);
     }
 
     if (overflow > 0) {
-      list.createDiv({
-        cls: "tc-block-overflow",
-        text: `+${overflow} more — click "Review all" to see everything`,
-      });
+      const more = root.createEl("button", { cls: "tc-block-overflow", text: `+${overflow} more — review all` });
+      more.addEventListener("click", reviewAll);
     }
+    list.scrollTop = scrolled;
   }
 
   private renderRow(
@@ -88,7 +92,7 @@ export class TrashCollectionBlock extends MarkdownRenderChild {
     const row = list.createDiv({ cls: "tc-block-row" });
 
     const info = row.createDiv({ cls: "tc-block-row-info" });
-    const title = info.createDiv({ cls: "tc-block-row-title" });
+    const title = info.createEl("button", { cls: "tc-block-row-title" });
     title.textContent = file.basename;
     title.addEventListener("click", () => {
       void this.app.workspace.openLinkText(file.path, "", false);
@@ -96,7 +100,7 @@ export class TrashCollectionBlock extends MarkdownRenderChild {
 
     const meta = info.createDiv({ cls: "tc-block-row-meta" });
     const ageDays = Math.floor(getAge(this.app, file, settings) / 86_400_000);
-    meta.createSpan({ text: ageDays < 1 ? "today" : `${ageDays}d ago` });
+    meta.createSpan({ text: ageDays < 1 ? "today" : `${ageDays} day${ageDays === 1 ? "" : "s"} ago` });
     if (file.parent?.name && file.parent.name !== "/" && file.parent.name !== "") {
       meta.createSpan({ cls: "tc-block-meta-sep", text: "·" });
       meta.createSpan({ text: file.parent.name });
@@ -107,7 +111,8 @@ export class TrashCollectionBlock extends MarkdownRenderChild {
     if (settings.pass2Enabled) {
       const categorizeBtn = btns.createEl("button", { cls: "tc-block-btn tc-block-btn-cat" });
       setIcon(categorizeBtn, "link");
-      categorizeBtn.createSpan({ text: "Categorize" });
+      categorizeBtn.createSpan({ text: "Link" });
+      categorizeBtn.ariaLabel = `Link ${file.basename}`;
       categorizeBtn.addEventListener("click", () => {
         new TriageModal(this.app, [file], settings, this.recheck, "pass2", this.keeper).open();
       });
@@ -115,7 +120,9 @@ export class TrashCollectionBlock extends MarkdownRenderChild {
 
     const deleteBtn = btns.createEl("button", { cls: "tc-block-btn tc-block-btn-del" });
     setIcon(deleteBtn, "trash");
-    deleteBtn.ariaLabel = `Delete ${file.basename}`;
+    deleteBtn.ariaLabel = deletionIsPermanent(this.app)
+      ? `Permanently delete ${file.basename}`
+      : `Trash ${file.basename}`;
     deleteBtn.addEventListener("click", () => void this.deleteWithPrompt(file));
   }
 

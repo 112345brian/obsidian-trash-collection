@@ -30,7 +30,8 @@ void test("only the 'none' deleted-files setting is permanent; a missing interna
 void test("the confirm dialog says when deletion is permanent", () => {
   assert.match(JSON.stringify(confirmText("a", true)), /cannot be undone/);
   assert.match(confirmText("a", true).button, /permanently/i);
-  assert.doesNotMatch(JSON.stringify(confirmText("a", false)), /permanent|undone|trash/i);
+  // "Trash" is the action; with the setting unreadable, no destination is named.
+  assert.doesNotMatch(JSON.stringify(confirmText("a", false)), /permanent|undone|system|\.trash/i);
 });
 
 interface Triage {
@@ -335,6 +336,7 @@ void test("the confirm ignores a click that arrives with the one that opened it"
   Object.assign(Modal.prototype, {
     open(this: Record<string, unknown> & { onOpen(): void; onClose(): void }) {
       this.app = appWith("none");
+      this.modalEl = { addClass: () => undefined };
       this.titleEl = { setText: () => undefined };
       this.contentEl = {
         createEl: () => undefined,
