@@ -129,7 +129,7 @@
   color: var(--text-muted);
   font-weight: 600;
   flex-shrink: 0;
-  max-width: 50%;
+  max-width: 12em;
 }
 .tc-fm-key::after {
   content: ":";
@@ -192,12 +192,12 @@
 .trash-collection-modal button.tc-btn-back {
   flex: 0 0 auto;
 }
-.trash-collection-modal button.tc-btn-trash {
-  color: var(--text-error);
-}
+.trash-collection-modal button.tc-btn-trash,
 .trash-collection-modal button.tc-btn-keep {
-  color: var(--text-success);
+  color: var(--text-normal);
 }
+.trash-collection-modal button.tc-btn-trash svg { color: var(--text-error); }
+.trash-collection-modal button.tc-btn-keep svg { color: var(--text-success); }
 .trash-collection-modal button.tc-btn:hover {
   background: var(--background-modifier-hover);
 }
@@ -258,6 +258,9 @@
   margin-top: 8px;
 }
 .trash-collection-modal button.tc-pass2-chip {
+  height: auto;
+  max-width: 100%;
+  white-space: normal;
   font-size: var(--font-ui-smaller);
   border-radius: var(--radius-l);
 }
@@ -374,6 +377,8 @@
   min-width: 0;
 }
 .tc-block button.tc-block-row-title {
+  /* A phone rounds buttons enough to clip the first letters. */
+  border-radius: 0;
   display: block;
   width: 100%;
   height: auto;
@@ -479,4 +484,34 @@
   white-space: normal;
   overflow-wrap: anywhere;
   padding-inline-end: var(--size-4-8);
+}
+
+/* ── review modal: focus, done screen, phones and short screens ─────────── */
+.tc-card:focus-visible {
+  outline: 2px solid var(--background-modifier-border-focus);
+}
+.modal.trash-collection-modal.tc-done {
+  height: auto;
+}
+.is-phone .trash-collection-modal button.tc-card-link,
+.is-phone .trash-collection-modal button.tc-pass2-chip {
+  min-height: var(--touch-size-m, 44px);
+}
+@media (max-height: 500px) {
+  .modal.trash-collection-modal {
+    height: 95vh;
+    height: 95dvh;
+  }
+  .trash-collection-modal .tc-pass2-intro,
+  .trash-collection-modal .tc-swipe-hint {
+    display: none;
+  }
+  .trash-collection-modal .tc-pass2-chips {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+  }
+  .trash-collection-modal button.tc-pass2-chip {
+    flex: 0 0 auto;
+    white-space: nowrap;
+  }
 }

@@ -22,7 +22,8 @@ export class FileSuggest extends AbstractInputSuggest<TFile> {
 
   getSuggestions(query: string): TFile[] {
     const typed = query.trim();
-    if (!typed) return this.shortcutTargets();
+    // Nothing on focus: the list would cover the buttons, and the shortcut chips show these.
+    if (!typed) return [];
 
     const alias = resolveAlias(this.shortcuts, typed);
     const aliased = alias === null ? null : this.lookup(alias);
@@ -43,17 +44,6 @@ export class FileSuggest extends AbstractInputSuggest<TFile> {
   private lookup(target: string): TFile | null {
     const file = this.app.metadataCache.getFirstLinkpathDest(target, this.exclude?.path ?? "");
     return file && file !== this.exclude ? file : null;
-  }
-
-  /** Offered before anything is typed: the notes the shortcuts stand for. */
-  private shortcutTargets(): TFile[] {
-    const files = Object.keys(this.shortcuts)
-      .map((key) => {
-        const target = resolveAlias(this.shortcuts, key);
-        return target === null ? null : this.lookup(target);
-      })
-      .filter((f): f is TFile => f !== null);
-    return [...new Set(files)].slice(0, 8);
   }
 
   renderSuggestion(file: TFile, el: HTMLElement) {

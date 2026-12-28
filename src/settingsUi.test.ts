@@ -156,8 +156,8 @@ void test("the note being linked is never suggested", () => {
   assert.deepEqual(get(""), []);
 });
 
-void test("empty input suggests shortcut notes that exist; a path target is found by its alias", () => {
+void test("empty input suggests nothing; a path target is found by its alias", () => {
   const get = suggester(["x/Reference", "Projects", "zref"], { ref: "x/Reference", p: "[[Projects]]", gone: "Missing", again: "Projects" });
-  assert.deepEqual(get(""), ["x/Reference", "Projects"]);
+  assert.deepEqual(get(""), []);
   assert.equal(get("REF")[0], "x/Reference");
 });

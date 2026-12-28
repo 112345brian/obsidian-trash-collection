@@ -709,6 +709,8 @@ export class TriageModal extends Modal {
   // ── Done ───────────────────────────────────────────────────────────────────
 
   private renderDone() {
+    // The review's fixed height would leave this short screen mostly empty.
+    this.modalEl?.addClass?.("tc-done");
     const { contentEl, titleEl } = this;
     titleEl.setText(this.linkOnly ? "Done" : "All done");
     contentEl.empty();
