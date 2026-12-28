@@ -1,4 +1,4 @@
-import type { ConditionGroup, ConditionMode, FrontmatterCondition } from "./settings";
+import type { ConditionGroup, ConditionMode, FrontmatterCondition } from "../settings/defaults";
 
 // Pure frontmatter-condition evaluation. Kept free of any `obsidian` import so it
 // can be unit-tested in plain Node. `candidates.ts` layers the vault/orphan logic

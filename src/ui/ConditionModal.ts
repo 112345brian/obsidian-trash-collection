@@ -1,5 +1,5 @@
 import { App, Modal, Setting } from "obsidian";
-import { OP_LABELS, VALUELESS_OPS, type FrontmatterCondition, type FrontmatterOp } from "./defaults";
+import { OP_LABELS, VALUELESS_OPS, type FrontmatterCondition, type FrontmatterOp } from "../settings/defaults";
 
 /** The condition the three fields describe, or why they don't describe one yet. */
 export function buildCondition(field: string, op: FrontmatterOp, value: string): FrontmatterCondition | string {

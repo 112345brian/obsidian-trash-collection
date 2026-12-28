@@ -1,10 +1,10 @@
 import { App, Events, MarkdownRenderChild, TFile, debounce, setIcon } from "obsidian";
-import type { TrashCollectionSettings } from "./settings";
-import { getAge } from "./candidates";
+import { deletionIsPermanent, noticeNotTrashed, trashNote, type Recheck } from "../actions/trash";
+import { getAge } from "../detection/dates";
+import type { TrashCollectionSettings } from "../settings/defaults";
+import type { Keeper } from "../settings/snooze";
 import { confirmTrash } from "./ConfirmModal";
-import { deletionIsPermanent, noticeNotTrashed, trashNote, type Recheck } from "./trash";
 import { TriageModal } from "./TriageModal";
-import type { Keeper } from "./snooze";
 
 function parseBlockMax(source: string): number {
   const m = source.match(/maxItems:\s*(\d+)/);

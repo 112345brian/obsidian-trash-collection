@@ -1,9 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { TFile } from "obsidian";
-import { confirmText } from "./ConfirmModal";
+import { appWith, note } from "../../test/fakes";
+import { DEFAULT_SETTINGS } from "../settings/defaults";
 import { TrashCollectionBlock } from "./TrashCollectionBlock";
-import { DEFAULT_SETTINGS } from "./defaults";
 
 interface El {
   tag: string;
@@ -113,12 +113,49 @@ void test("the empty state shows the plugin's message", () => {
   assert.equal(textOf(find("tc-block-empty")[0]!), "nothing here");
 });
 
-void test("the confirm says where a recoverable note goes, only when known", () => {
-  assert.equal(confirmText("a", false, "system").button, "Trash");
-  assert.match(confirmText("a", false, "system").body, /system trash.*\.trash folder/);
-  assert.match(confirmText("a", false, "local").body, /\.trash folder in your vault/);
-  for (const unknown of [undefined, "other", 3]) {
-    assert.doesNotMatch(confirmText("a", false, unknown).body, /system trash|\.trash/);
-  }
-  assert.match(confirmText("a", true, "local").body, /cannot be undone/);
+/** promptForDeletion can delete permanently without asking, and take attachments. */
+void test("the block's trash button asks first and never takes attachments", async () => {
+  const calls: string[] = [];
+  let answer = false;
+  const block = Object.create(TrashCollectionBlock.prototype) as TrashCollectionBlock;
+  Object.assign(block, {
+    app: {
+      fileManager: {
+        promptForDeletion: () => { calls.push("prompt"); return Promise.resolve(true); },
+        trashFile: () => { calls.push("trash"); return Promise.resolve(true); },
+      },
+    },
+    confirm: () => Promise.resolve(answer),
+    recheck: () => "ok",
+    render: () => calls.push("render"),
+  });
+  const press = (block as unknown as { deleteWithPrompt(file: TFile): Promise<void> }).deleteWithPrompt.bind(block);
+
+  await press({ basename: "a" } as TFile);
+  assert.deepEqual(calls, []);
+  answer = true;
+  await press({ basename: "a" } as TFile);
+  assert.deepEqual(calls, ["trash", "render"]);
+});
+
+void test("the block's button does not stack a second confirm", async () => {
+  let asked = 0;
+  let answer: (ok: boolean) => void = () => undefined;
+  const block = Object.create(TrashCollectionBlock.prototype) as TrashCollectionBlock;
+  Object.assign(block, {
+    app: appWith("none"),
+    recheck: () => "ok",
+    confirm: () => new Promise<boolean>((resolve) => { asked++; answer = resolve; }),
+    render: () => undefined,
+  });
+  const press = (block as unknown as { deleteWithPrompt(f: TFile): Promise<void> }).deleteWithPrompt.bind(block);
+  const first = press(note("a"));
+  await press(note("a"));
+  assert.equal(asked, 1);
+  answer(false);
+  await first;
+  const again = press(note("a"));
+  assert.equal(asked, 2);
+  answer(false);
+  await again;
 });

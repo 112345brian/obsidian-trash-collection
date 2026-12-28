@@ -1,12 +1,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import type { ConditionGroup } from "./settings";
+import type { ConditionGroup } from "../settings/defaults";
 import {
   activeGroups,
   combineResults,
   evalCondition,
   evalGroup,
   isFilled,
+  frontmatterValueStrings,
 } from "./conditions";
 
 // ── isFilled ─────────────────────────────────────────────────────────────────
@@ -168,4 +169,34 @@ void test("user rule: properly categorized note is NOT trash", () => {
   assert.equal(isTrash({ "instance-of": "[[Book]]", "part-of": "[[Reading]]" }), false);
   // one filled, one empty, no placeholder → not fully uncategorized, not placeholder → kept
   assert.equal(isTrash({ "instance-of": "[[Book]]", "part-of": "" }), false);
+});
+
+void test("a list holding an odd object does not throw", () => {
+  const value: unknown = [{ toString: 1 }, null, "x"];
+  assert.ok(frontmatterValueStrings(value).includes("x"));
+  assert.equal(evalCondition({ field: "up", op: "contains", value: "x" }, { up: value }), true);
+});
+
+// ── Conditions ───────────────────────────────────────────────────────────────
+void test("a condition field matches ignoring case", () => {
+  const fm = { Up: "[[Home]]" };
+  assert.equal(evalCondition({ field: "up", op: "is-empty", value: "" }, fm), false);
+  assert.equal(evalCondition({ field: "up", op: "is-set", value: "" }, fm), true);
+  assert.equal(evalCondition({ field: "up", op: "not-contains", value: "Home" }, fm), false);
+  assert.equal(evalCondition({ field: "UP", op: "equals", value: "[[Home]]" }, fm), true);
+});
+
+void test("a malformed condition never matches", () => {
+  const fm = { up: "x" };
+  for (const cond of [
+    { field: "up", op: "contains", value: "" },
+    { field: "up", op: "contains" },
+    { field: "up", op: "not-equals" },
+    { field: "up", op: "contains", value: 5 },
+    { op: "is-empty", value: "" },
+    { field: "", op: "is-empty", value: "" },
+    { field: "up", op: "bogus", value: "x" },
+  ]) {
+    assert.equal(evalCondition(cond as never, fm), false, JSON.stringify(cond));
+  }
 });

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { fakeCache } from "../test/fake-metadata-cache";
+import { fakeCache } from "../../test/fake-metadata-cache";
 import { isIndexingComplete, whenIndexingAgainComplete, whenLinksResolved } from "./startup";
 
 function start(fake: ReturnType<typeof fakeCache>) {

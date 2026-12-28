@@ -1,5 +1,5 @@
-import { wikilinkTarget } from "./conditions";
-import type { ConditionGroup, Pass2Action } from "./settings";
+import { wikilinkTarget } from "../detection/conditions";
+import type { ConditionGroup, Pass2Action } from "../settings/defaults";
 
 /** Links that mean "not categorized yet" for `key`, so a new value replaces them. */
 export function placeholderLinks(

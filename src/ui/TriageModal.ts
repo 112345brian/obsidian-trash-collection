@@ -1,56 +1,16 @@
 import * as obsidian from "obsidian";
-import { App, Component, MarkdownRenderer, Modal, Notice, TFile, getFrontMatterInfo, parseYaml, setIcon } from "obsidian";
-import { deletionIsPermanent, noticeNotTrashed, trashNote, type Recheck } from "./trash";
+import { App, Component, MarkdownRenderer, Modal, Notice, TFile, getFrontMatterInfo, setIcon } from "obsidian";
+import { applyPass2Action } from "../actions/categorize";
+import { deletionIsPermanent, noticeNotTrashed, trashNote, type Recheck } from "../actions/trash";
+import { flagReasons } from "../detection/candidates";
+import { getAge } from "../detection/dates";
+import type { AgeField, TrashCollectionSettings } from "../settings/defaults";
+import type { Keeper } from "../settings/snooze";
 import { confirmTrash } from "./ConfirmModal";
-import type { TrashCollectionSettings } from "./settings";
-import type { AgeField } from "./defaults";
 import { FileSuggest, resolveAlias } from "./FileSuggest";
-import type { Keeper } from "./snooze";
-import { flagReasons, getAge } from "./candidates";
-import { isList, mergeListValue, placeholderLinks, updateFrontmatterField } from "./frontmatter";
+import { attachSwipe } from "./swipe";
 
 const PREVIEW_LINES = 10;
-
-/** The property's name as the note spells it: Obsidian ignores case. */
-function matchingKey(fm: Record<string, unknown> | undefined, name: string): string {
-  const keys = Object.keys(fm ?? {});
-  return keys.find((k) => k === name) ?? keys.find((k) => k.toLowerCase() === name.toLowerCase()) ?? name;
-}
-
-const SWIPE_DISTANCE = 80;
-/** How far the card follows the finger. */
-const MAX_DRAG = 120;
-/** Gestures starting on these belong to them, not to the card. */
-const NO_SWIPE =
-  "a, button, input, textarea, select, label, summary, audio, video, iframe, canvas, pre, table, " +
-  '[role="button"], [contenteditable="true"], .tc-card-title--link';
-
-/** A swipe only when the move is long and clearly more sideways than up or down. */
-export function swipeDirection(dx: number, dy: number): "left" | "right" | null {
-  if (Math.abs(dx) <= SWIPE_DISTANCE || Math.abs(dx) < 2 * Math.abs(dy)) return null;
-  return dx < 0 ? "left" : "right";
-}
-
-function blocksSwipe(target: EventTarget | null, card: HTMLElement): boolean {
-  for (let node = target as HTMLElement | null; node && node !== card; node = node.parentElement) {
-    if (node.matches?.(NO_SWIPE)) return true;
-    if (node.scrollWidth > node.clientWidth + 1) {
-      const overflow = window.getComputedStyle(node).overflowX;
-      if (overflow === "auto" || overflow === "scroll") return true;
-    }
-  }
-  return false;
-}
-
-/** Moves and tints the card under a sideways drag. Looks only: swipeDirection decides what happens. */
-function showDrag(card: HTMLElement, dx: number, dy: number) {
-  const sideways = Math.abs(dx) > 10 && Math.abs(dx) >= 2 * Math.abs(dy);
-  const shift = sideways ? Math.max(-MAX_DRAG, Math.min(MAX_DRAG, dx)) : 0;
-  card.setCssProps?.({ "--tc-drag": `${shift}px` });
-  card.toggleClass?.("tc-card--keep", shift > 0);
-  card.toggleClass?.("tc-card--trash", shift < 0);
-  card.toggleClass?.("tc-card--armed", swipeDirection(dx, dy) !== null);
-}
 
 /** "Created today", "Modified 1 day ago". A frontmatter date may be either, so it is only "Dated". */
 export function ageLabel(ms: number, field: AgeField): string {
@@ -283,7 +243,7 @@ export class TriageModal extends Modal {
     titleEl.setText(`Review (${remaining} left)`);
 
     const card = contentEl.createDiv({ cls: "tc-card", attr: { tabindex: "0" } });
-    this.attachSwipe(card, () => void this.pass1Keep(), () => void this.pass1Trash());
+    attachSwipe(card, () => void this.pass1Keep(), () => void this.pass1Trash());
 
     const header = card.createDiv({ cls: "tc-card-header" });
     const fillPreview = this.renderNoteHeader(card, header, current);
@@ -631,79 +591,8 @@ export class TriageModal extends Modal {
   }
 
   /** False (with a Notice) when there was nothing to change. */
-  private async applyPass2Action(file: TFile, wikilink: string): Promise<boolean> {
-    const { pass2Action } = this.settings;
-
-    const replacing = pass2Action.type === "replace-link";
-    // A blank setting would change nothing, or replace every run of spaces.
-    if ((replacing ? pass2Action.findLink : pass2Action.frontmatterKey)?.trim() === "") {
-      new Notice("Linking isn't set up in the Trash Collection settings; nothing was changed.");
-      return false;
-    }
-    if (!replacing) {
-      return this.applyFrontmatterAction(file, wikilink);
-    }
-    let found = false;
-    await this.app.vault.process(file, (content) => {
-      found = content.includes(pass2Action.findLink);
-      return content.split(pass2Action.findLink).join(wikilink);
-    });
-    if (!found) {
-      const message = `${pass2Action.findLink} is not in ${file.basename}; nothing was changed. Skip it or fix the note.`;
-      new Notice(message);
-      this.showLinkProblem?.(message);
-    }
-    return found;
-  }
-
-  /**
-   * Text between two horizontal rules reads as frontmatter, and writing a
-   * property would replace it.
-   */
-  private async startsWithProse(file: TFile): Promise<boolean> {
-    const info = getFrontMatterInfo(await this.app.vault.read(file));
-    if (!info.exists) return false;
-    let parsed: unknown;
-    try {
-      parsed = parseYaml(info.frontmatter);
-    } catch {
-      return false; // broken YAML is for the text repair
-    }
-    return parsed !== null && parsed !== undefined && (typeof parsed !== "object" || Array.isArray(parsed));
-  }
-
-  /** False (with a Notice) when the note was left alone. */
-  private async applyFrontmatterAction(file: TFile, wikilink: string): Promise<boolean> {
-    const name = this.settings.pass2Action.frontmatterKey.trim();
-    if (!name) return true;
-    if (await this.startsWithProse(file)) {
-      const message = `${file.basename} starts with text between two rules, not properties; nothing was changed.`;
-      new Notice(message);
-      this.showLinkProblem?.(message);
-      return false;
-    }
-
-    const cached = this.app.metadataCache.getFileCache(file)?.frontmatter;
-    const key = matchingKey(cached, name);
-    const cacheValue: unknown = cached?.[key];
-    const preferList = isList(cacheValue);
-    const placeholders = placeholderLinks(this.settings.pass2Action, this.settings.conditionGroups, key);
-
-    try {
-      await this.app.fileManager.processFrontMatter(file, (frontmatter: Record<string, unknown>) => {
-        const actual = matchingKey(frontmatter, key);
-        const current = Object.prototype.hasOwnProperty.call(frontmatter, actual) ? frontmatter[actual] : undefined;
-        if (isList(current)) frontmatter[actual] = mergeListValue(current, wikilink, placeholders);
-        else frontmatter[actual] = current == null && preferList ? [wikilink] : wikilink;
-      });
-      return true;
-    } catch (error) {
-      console.warn("Trash Collection: repairing frontmatter with text fallback", error);
-    }
-
-    await this.app.vault.process(file, (content) =>
-      updateFrontmatterField(content, key, wikilink, preferList, placeholders));
-    return true;
+  private applyPass2Action(file: TFile, wikilink: string): Promise<boolean> {
+    return applyPass2Action(this.app, this.settings, file, wikilink, (message) => this.showLinkProblem?.(message));
   }
 
   // ── Done ───────────────────────────────────────────────────────────────────
@@ -731,34 +620,6 @@ export class TriageModal extends Modal {
     this.buttons = {};
     focusControl(close);
     this.announce(`Done. ${summary}`);
-  }
-
-  // ── Swipe ──────────────────────────────────────────────────────────────────
-
-  private attachSwipe(el: HTMLElement, onRight: () => void, onLeft: () => void) {
-    let start: { x: number; y: number } | null = null;
-    const cancel = () => { start = null; showDrag(el, 0, 0); };
-    el.addEventListener("touchstart", (e) => {
-      const touch = e.touches[0];
-      start = touch && e.touches.length === 1 && !blocksSwipe(e.target, el)
-        ? { x: touch.clientX, y: touch.clientY }
-        : null;
-    }, { passive: true });
-    el.addEventListener("touchmove", (e) => {
-      const touch = e.touches[0];
-      if (e.touches.length > 1) cancel();
-      else if (start && touch) showDrag(el, touch.clientX - start.x, touch.clientY - start.y);
-    }, { passive: true });
-    el.addEventListener("touchcancel", cancel);
-    el.addEventListener("touchend", (e) => {
-      const touch = e.changedTouches[0];
-      const from = start;
-      cancel();
-      if (!from || !touch || e.touches.length > 0) return;
-      const direction = swipeDirection(touch.clientX - from.x, touch.clientY - from.y);
-      if (direction === "right") onRight();
-      else if (direction === "left") onLeft();
-    });
   }
 
   onClose() {

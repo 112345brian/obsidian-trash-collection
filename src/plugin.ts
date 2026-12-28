@@ -1,14 +1,15 @@
 import { Events, Notice, Plugin, type TAbstractFile, type TFile } from "obsidian";
-import { canDetectIndexing, isIndexingComplete, whenIndexingAgainComplete, whenLinksResolved } from "./startup";
-import { renameExclusions } from "./exclusions";
-import { snooze, unsnooze, type Keeper } from "./snooze";
-import { TrashCollectionSettings, TrashCollectionSettingsTab } from "./settings";
-import { getCandidates } from "./candidates";
-import { TriageModal } from "./TriageModal";
-import { TrashCollectionBlock } from "./TrashCollectionBlock";
 import { type TrashCollectionApi, API_VERSION } from "./api";
-import { migrateSettings } from "./migrate";
-import { WidgetHosts } from "./widgetHosts";
+import { getCandidates } from "./detection/candidates";
+import { canDetectIndexing, isIndexingComplete, whenIndexingAgainComplete, whenLinksResolved } from "./detection/startup";
+import { WidgetHosts } from "./detection/widgetHosts";
+import type { TrashCollectionSettings } from "./settings/defaults";
+import { renameExclusions } from "./settings/exclusions";
+import { migrateSettings } from "./settings/migrate";
+import { snooze, unsnooze, type Keeper } from "./settings/snooze";
+import { TrashCollectionSettingsTab } from "./ui/SettingsTab";
+import { TrashCollectionBlock } from "./ui/TrashCollectionBlock";
+import { TriageModal } from "./ui/TriageModal";
 
 const UNREADABLE_MESSAGE =
   "Trash Collection couldn't read its settings file, so it is not saving changes or listing notes. Reload the plugin once the file has synced.";

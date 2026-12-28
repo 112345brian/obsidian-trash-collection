@@ -61,3 +61,10 @@ void test("text fallback still replaces scalars, and reuses empty frontmatter", 
   assert.equal(update("---\r\n---\r\n"), '---\r\nup: "[[C]]"\r\n---\r\n');
   assert.equal(update("---\n---"), '---\nup: "[[C]]"\n---');
 });
+
+void test("a placeholder with a heading replaces only that heading's link", () => {
+  assert.deepEqual(
+    mergeListValue(["[[Hub]]", "[[Hub#Other]]", "[[Hub#Unsorted|u]]"], "[[X]]", ["[[Hub#Unsorted]]"]),
+    ["[[Hub]]", "[[Hub#Other]]", "[[X]]"],
+  );
+});

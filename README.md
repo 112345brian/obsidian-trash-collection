@@ -128,6 +128,21 @@ if (api?.version === 1) {
 }
 ```
 
+## Layout
+
+| Path | What goes there |
+|---|---|
+| `src/plugin.ts` | The plugin class and esbuild entry point |
+| `src/api.ts` | The public API for other plugins |
+| `src/settings/` | The settings model: defaults, migration of stored data, exclusions, kept-note snoozing |
+| `src/detection/` | Deciding what to offer: candidates, property conditions, dates, notes holding the code block, indexing state |
+| `src/actions/` | Changing the vault: trashing, linking kept notes, frontmatter edits |
+| `src/ui/` | Modals, the code block, the settings tab, input suggestions and swipe gestures |
+| `test/` | Fakes shared between tests |
+| `scripts/` | Test runner and release scripts |
+
+A module's tests sit beside it as `module.test.ts`. `src/release.test.ts` is the exception: it tests the release scripts and files.
+
 ## Releasing
 
 User-visible changes include a [Changeset](.changeset/README.md), which also describes the release steps. In short: `npm run version-packages`, commit, then tag the commit with the bare version (`1.2.3`, no `v` prefix).

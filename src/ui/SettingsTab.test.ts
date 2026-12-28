@@ -1,19 +1,17 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import type { App, TFile } from "obsidian";
-import { notices } from "../test/obsidian-stub";
-import { TrashCollectionSettingsTab } from "./settings";
-import { FileSuggest } from "./FileSuggest";
-import { promptError } from "./PromptModal";
-import { buildCondition, describeRule } from "./ConditionModal";
-import { migrateSettings } from "./migrate";
+import type { App } from "obsidian";
+import { notices } from "../../test/obsidian-stub";
+import { DEFAULT_SETTINGS } from "../settings/defaults";
+import { migrateSettings } from "../settings/migrate";
+import { TrashCollectionSettingsTab } from "./SettingsTab";
 
 interface Node {
   name?: string; heading?: string; desc?: string;
   visible?: () => boolean;
   items?: Node[];
   addItem?: { name: string };
-  control?: { key: string };
+  control?: { key: string; type?: string; defaultValue?: unknown };
 }
 
 function tab(stored: unknown = null, { unreadable = false, answer = true } = {}) {
@@ -117,47 +115,22 @@ void test("replacing a shortcut asks first and leaves one spelling", async () =>
   assert.equal(yes.asked.length, 1);
 });
 
-void test("condition fields are validated and described", () => {
-  assert.equal(typeof buildCondition("up", "contains", "  "), "string");
-  assert.deepEqual(buildCondition(" ", "equals", " x "), { field: "any", op: "equals", value: "x" });
-  assert.deepEqual(buildCondition("up", "is-empty", "stale"), { field: "up", op: "is-empty", value: "" });
-  assert.equal(describeRule({ field: "any", op: "is-set", value: "" }), "Any property is filled in");
+const controls = (nodes: Node[]): NonNullable<Node["control"]>[] =>
+  nodes.flatMap((n) => [...(n.control ? [n.control] : []), ...controls(n.items ?? [])]);
+
+void test("clearing a number field falls back to its default, not 0", () => {
+  const tab = Object.create(TrashCollectionSettingsTab.prototype) as TrashCollectionSettingsTab;
+  Object.assign(tab, { plugin: { settings: migrateSettings(null) }, app: {} });
+  const numbers = controls(tab.getSettingDefinitions() as Node[]).filter((c) => c.type === "number");
+  assert.equal(numbers.length, 4);
+  for (const control of numbers) {
+    assert.equal(control.defaultValue, DEFAULT_SETTINGS[control.key as "orphanAge"], control.key);
+  }
 });
 
-void test("the prompt names the empty field and runs the caller's check", () => {
-  const fields = [{ label: "Shortcut" }, { label: "Note" }];
-  assert.match(promptError(fields, ["a", ""])!, /Note/);
-  assert.equal(promptError(fields, ["a", "b"]), null);
-  assert.equal(promptError(fields, ["a", "b"], { validate: () => "no" }), "no");
-});
-
-function suggester(names: string[], shortcuts: Record<string, string>, excluded?: string) {
-  const files = names.map((path) => ({ path: `${path}.md`, basename: path.split("/").pop()! }) as TFile);
-  const byName = (target: string) => files.find((f) => f.path === `${target}.md`) ?? files.find((f) => f.basename === target) ?? null;
-  const suggest = Object.create(FileSuggest.prototype) as FileSuggest;
-  Object.assign(suggest, {
-    app: { vault: { getMarkdownFiles: () => files }, metadataCache: { getFirstLinkpathDest: byName } },
-    shortcuts,
-    exclude: excluded === undefined ? undefined : byName(excluded),
-  });
-  return (query: string) => suggest.getSuggestions(query).map((f) => f.path.slice(0, -3));
-}
-
-void test("exact and prefix matches come before the eight-item cut", () => {
-  const inner = Array.from({ length: 8 }, (_, i) => `a${i} map`);
-  const get = suggester([...inner, "mapping", "map"], {});
-  assert.deepEqual(get("Map").slice(0, 3), ["map", "mapping", "a0 map"]);
-  assert.equal(get("map").length, 8);
-});
-
-void test("the note being linked is never suggested", () => {
-  const get = suggester(["self", "selfish"], { me: "self" }, "self");
-  assert.deepEqual(get("self"), ["selfish"]);
-  assert.deepEqual(get(""), []);
-});
-
-void test("empty input suggests nothing; a path target is found by its alias", () => {
-  const get = suggester(["x/Reference", "Projects", "zref"], { ref: "x/Reference", p: "[[Projects]]", gone: "Missing", again: "Projects" });
-  assert.deepEqual(get(""), []);
-  assert.equal(get("REF")[0], "x/Reference");
+void test("the settings tab can render what migration makes of junk", () => {
+  const settings = migrateSettings({ excludeFolders: null, shortcuts: null, conditionGroups: [null], pass2Action: 4 });
+  const tab = Object.create(TrashCollectionSettingsTab.prototype) as TrashCollectionSettingsTab;
+  Object.assign(tab, { plugin: { settings }, app: {} });
+  assert.ok(tab.getSettingDefinitions().length > 0);
 });

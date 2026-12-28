@@ -1,5 +1,5 @@
 import { App, ButtonComponent, Modal, TFile } from "obsidian";
-import { deletionIsPermanent } from "./trash";
+import { deletionIsPermanent } from "../actions/trash";
 
 /** A tap or click arriving this soon was meant for what was there before. */
 const ARM_MS = 400;

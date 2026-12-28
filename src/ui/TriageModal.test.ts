@@ -1,9 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { App, TFile } from "obsidian";
-import { AbstractInputSuggest, MarkdownRenderer, notices } from "../test/obsidian-stub";
+import { AbstractInputSuggest, MarkdownRenderer, notices } from "../../test/obsidian-stub";
+import { appWith, note } from "../../test/fakes";
+import { DEFAULT_SETTINGS } from "../settings/defaults";
 import { TriageModal, ageLabel } from "./TriageModal";
-import { DEFAULT_SETTINGS } from "./defaults";
 
 type Listener = (event: unknown) => void;
 
@@ -211,18 +212,199 @@ void test("linking: a new link is announced, a missing placeholder points at Ski
   assert.equal(modal.phase, "done");
 });
 
-void test("a blank placeholder link or property changes nothing and says so", async () => {
-  for (const pass2Action of [
-    { type: "replace-link" as const, findLink: "  ", frontmatterKey: "up" },
-    { type: "add-frontmatter" as const, findLink: "", frontmatterKey: " " },
-  ]) {
-    notices.length = 0;
-    const modal = Object.create(TriageModal.prototype) as unknown as {
-      applyPass2Action(f: TFile, link: string): Promise<unknown>;
-    };
-    // No vault or fileManager: touching the file would throw.
-    Object.assign(modal, { settings: { ...DEFAULT_SETTINGS, pass2Action }, app: {} });
-    assert.equal(await modal.applyPass2Action({ basename: "a" } as TFile, "[[B]]"), false);
-    assert.equal(notices.length, 1);
+interface Triage {
+  pass1Trash(): Promise<void>;
+  pass1Keep(): Promise<void>;
+  pass1Index: number;
+  kept: TFile[];
+  renderGeneration: number;
+}
+
+function triage(trashOption: unknown, names = ["a", "b"]) {
+  const calls: string[] = [];
+  const candidates = names.map(note);
+  const files = new Map<string, unknown>(candidates.map((f) => [f.path, f]));
+  const answers: ((ok: boolean) => void)[] = [];
+  const modal = Object.create(TriageModal.prototype) as TriageModal;
+  Object.assign(modal, {
+    app: appWith(trashOption, calls, files), candidates, phase: "pass1", pass1Index: 0, kept: [],
+    controlsReady: true, actionInProgress: false, renderGeneration: 0,
+    recheck: () => "ok",
+    confirm: () => new Promise<boolean>((resolve) => { calls.push("ask"); answers.push(resolve); }),
+    render(this: { controlsReady: boolean }) { this.controlsReady = true; return Promise.resolve(); },
+  });
+  return { modal: modal as unknown as Triage, calls, answers, files };
+}
+
+void test("other settings trash without asking", async () => {
+  const { modal, calls } = triage("system");
+  await modal.pass1Trash();
+  assert.deepEqual(calls, ["trash a"]);
+});
+
+void test("permanent deletion asks, and a second swipe neither queues nor confirms", async () => {
+  const { modal, calls, answers } = triage("none");
+  const first = modal.pass1Trash();
+  await modal.pass1Trash();
+  await modal.pass1Keep();
+  assert.deepEqual(calls, ["ask"]);
+  answers[0]!(true);
+  await first;
+  assert.deepEqual(calls, ["ask", "trash a"]);
+  assert.equal(modal.pass1Index, 1);
+});
+
+void test("cancelling keeps the note current and the controls usable", async () => {
+  const { modal, calls, answers } = triage("none");
+  const first = modal.pass1Trash();
+  answers[0]!(false);
+  await first;
+  assert.deepEqual(calls, ["ask"]);
+  assert.equal(modal.pass1Index, 0);
+  await modal.pass1Keep();
+  assert.equal(modal.pass1Index, 1);
+});
+
+void test("closing the modal while the confirm is open deletes nothing", async () => {
+  const { modal, calls, answers } = triage("none");
+  const first = modal.pass1Trash();
+  modal.renderGeneration++;
+  answers[0]!(true);
+  await first;
+  assert.deepEqual(calls, ["ask"]);
+});
+
+void test("a note deleted by sync is skipped by trash and keep", async () => {
+  notices.length = 0;
+  const { modal, calls, files } = triage("system", ["a", "b"]);
+  files.delete("a.md");
+  await modal.pass1Trash();
+  assert.equal(modal.pass1Index, 1);
+  files.delete("b.md");
+  await modal.pass1Keep();
+  assert.equal(modal.pass1Index, 2);
+  assert.deepEqual(modal.kept, []);
+  assert.deepEqual(calls, []);
+  assert.equal(notices.length, 2);
+});
+
+void test("a note that stopped matching is kept, and nothing is trashed while indexing", async () => {
+  notices.length = 0;
+  const { modal, calls } = triage("system", ["a", "b"]);
+  let answer = "indexing";
+  Object.assign(modal, { recheck: () => answer });
+  await modal.pass1Trash();
+  assert.equal(modal.pass1Index, 0);
+  answer = "no";
+  await modal.pass1Trash();
+  assert.equal(modal.pass1Index, 1);
+  assert.deepEqual(calls, []);
+  assert.equal(notices.length, 2);
+});
+
+void test("Apply with a typed alias links the target note", async () => {
+  const written: string[] = [];
+  const file = note("a");
+  const modal = Object.create(TriageModal.prototype) as TriageModal;
+  Object.assign(modal, {
+    app: {
+      vault: { getAbstractFileByPath: () => file },
+      metadataCache: {
+        getFirstLinkpathDest: (name: string) => (name === "Reference" ? note("Reference") : null),
+        fileToLinktext: (f: TFile) => f.basename,
+      },
+    },
+    settings: { ...DEFAULT_SETTINGS, shortcuts: { ref: "Reference", new: "Not yet made" } },
+    phase: "pass2", kept: [file, file, file], pass2Index: 0, controlsReady: true, actionInProgress: false,
+    applyPass2Action: (_: TFile, link: string) => { written.push(link); return Promise.resolve(true); },
+    render(this: { controlsReady: boolean }) { this.controlsReady = true; return Promise.resolve(); },
+  });
+  const apply = (typed: string) =>
+    (modal as unknown as { pass2Apply(f: TFile, t: string, s: TFile | null): Promise<void> }).pass2Apply(file, typed, null);
+  await apply("REF");
+  await apply("new");
+  await apply("constructor");
+  assert.deepEqual(written, ["[[Reference]]", "[[Not yet made]]", "[[constructor]]"]);
+});
+
+void test("arrow keys are left alone outside pass 1", () => {
+  const handlers: Record<string, (event: { repeat: boolean }) => unknown> = {};
+  const modal = Object.create(TriageModal.prototype) as TriageModal;
+  Object.assign(modal, {
+    phase: "pass2",
+    modalEl: { addClass: () => undefined },
+    previewComponent: { load: () => undefined },
+    scope: { register: (_: unknown, key: string, run: (event: { repeat: boolean }) => unknown) => { handlers[key] = run; } },
+    render: () => Promise.resolve(),
+    pass1Trash: () => Promise.resolve(),
+    pass1Keep: () => Promise.resolve(),
+  });
+  modal.onOpen();
+  assert.notEqual(handlers.ArrowLeft!({ repeat: false }), false);
+  assert.notEqual(handlers.ArrowRight!({ repeat: true }), false);
+  Object.assign(modal, { phase: "pass1" });
+  assert.equal(handlers.ArrowLeft!({ repeat: false }), false);
+});
+
+/** Just enough DOM to run a render and read what it made. */
+function fakeEl(texts: string[]): Record<string, unknown> {
+  const make = (options?: { text?: string } | string) => {
+    if (typeof options === "object" && options.text) texts.push(options.text);
+    return fakeEl(texts);
+  };
+  return {
+    empty: () => undefined, addEventListener: () => undefined, setText: (t: string) => texts.push(t),
+    createDiv: make, createSpan: make,
+    createEl: (_: string, options?: { text?: string }) => make(options),
+  };
+}
+
+function renderable(trashOption: unknown, names: string[], present: string[], read: () => Promise<string>) {
+  const texts: string[] = [];
+  const candidates = names.map((n) => ({ ...note(n), stat: { ctime: 0, mtime: 0 }, parent: null }) as unknown as TFile);
+  const files = new Map<string, unknown>(candidates.filter((f) => present.includes(f.basename)).map((f) => [f.path, f]));
+  const app = appWith(trashOption, [], files) as unknown as { vault: Record<string, unknown>; metadataCache: unknown };
+  app.vault.cachedRead = read;
+  app.metadataCache = { getFileCache: () => null };
+  const modal = Object.create(TriageModal.prototype) as TriageModal;
+  Object.assign(modal, {
+    app, candidates, settings: DEFAULT_SETTINGS, phase: "pass1", pass1Index: 0, kept: [], renderGeneration: 0,
+    contentEl: fakeEl(texts), titleEl: fakeEl(texts),
+  });
+  return { texts, run: () => (modal as unknown as { render(): Promise<void> }).render() };
+}
+
+void test("render skips gone notes and still shows buttons when the read fails", async () => {
+  const { texts, run } = renderable("system", ["gone", "here"], ["here"], () => Promise.reject(new Error("ENOENT")));
+  await run();
+  assert.ok(texts.includes("here") && !texts.includes("gone"));
+  assert.ok(texts.includes("Trash") && texts.includes("Keep"));
+});
+
+void test("the modal does not say Trash when deletion is permanent", async () => {
+  const { texts, run } = renderable("none", ["a"], ["a"], () => Promise.reject(new Error("x")));
+  await run();
+  assert.ok(texts.includes("Delete permanently"));
+  assert.doesNotMatch(texts.join(" "), /trash/i);
+});
+
+void test("holding an arrow key acts once", () => {
+  const handlers: Record<string, (event: { repeat: boolean }) => unknown> = {};
+  const calls: string[] = [];
+  const modal = Object.create(TriageModal.prototype) as TriageModal;
+  Object.assign(modal, {
+    phase: "pass1",
+    modalEl: { addClass: () => undefined },
+    previewComponent: { load: () => undefined },
+    scope: { register: (_: unknown, key: string, run: (event: { repeat: boolean }) => unknown) => { handlers[key] = run; } },
+    render: () => Promise.resolve(),
+    pass1Trash: () => { calls.push("trash"); return Promise.resolve(); },
+    pass1Keep: () => { calls.push("keep"); return Promise.resolve(); },
+  });
+  modal.onOpen();
+  for (const repeat of [false, true, true]) {
+    handlers.ArrowLeft?.({ repeat });
+    handlers.ArrowRight?.({ repeat });
   }
+  assert.deepEqual(calls, ["trash", "keep"]);
 });

@@ -2,13 +2,12 @@ import { App, normalizePath, Notice, PluginSettingTab, Setting, SettingDefinitio
 import { FolderSuggest, NoteSuggest } from "./FileSuggest";
 import { confirmAction, PromptModal, type PromptField } from "./PromptModal";
 import { ConditionModal, describeRule } from "./ConditionModal";
-import { isSnoozed } from "./snooze";
-import type TrashCollectionPlugin from "./plugin";
+import { isSnoozed } from "../settings/snooze";
+import type TrashCollectionPlugin from "../plugin";
 import {
   DEFAULT_SETTINGS,
   type ConditionMode, type FrontmatterCondition, type TrashCollectionSettings,
-} from "./defaults";
-export * from "./defaults";
+} from "../settings/defaults";
 
 const CHANGED_ELSEWHERE =
   "Trash Collection: the settings changed on another device while this was open, so nothing was changed. Try again.";

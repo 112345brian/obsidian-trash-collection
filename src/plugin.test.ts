@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import { TFile, TFolder, notices } from "../test/obsidian-stub";
 import { fakeCache } from "../test/fake-metadata-cache";
 import TrashCollectionPlugin from "./plugin";
-import { TrashCollectionSettingsTab } from "./settings";
+import { migrateSettings } from "./settings/migrate";
+import type { TrashCollectionSettingsTab } from "./ui/SettingsTab";
 
 /** Runs the real onload against a fake app. */
 async function load(stored: unknown, { fileExists = true, initialized = true } = {}) {
@@ -132,4 +133,108 @@ void test("without the internal APIs the user is told why nothing is listed", as
   notices.length = 0;
   await plugin.openTriage();
   assert.match(notices[0] ?? "", /can't tell/);
+});
+
+// ── Startup and settings file ─────────────────────────────────────────────────
+
+function startingPlugin(loadData: () => Promise<unknown>, fileExists: boolean) {
+  const written: unknown[] = [];
+  const instance = Object.create(TrashCollectionPlugin.prototype) as TrashCollectionPlugin;
+  Object.assign(instance, {
+    loadData,
+    saveData: (data: unknown) => { written.push(data); return Promise.resolve(); },
+    manifest: { dir: ".obsidian/plugins/trash-collection" },
+    app: {
+      vault: {
+        adapter: { exists: (path: string) => Promise.resolve(fileExists && path === ".obsidian/plugins/trash-collection/data.json") },
+        getMarkdownFiles: () => [{ path: "a.md", stat: { ctime: 0, mtime: 0 } }],
+      },
+      metadataCache: fakeCache().cache,
+    },
+    events: { trigger: () => undefined },
+  });
+  return { instance, written };
+}
+
+const unreadable = [
+  () => Promise.resolve(undefined),
+  () => Promise.resolve(null),
+  () => Promise.reject(new SyntaxError("half synced")),
+];
+
+void test("an unreadable data.json at startup is never saved over, and offers no notes", async () => {
+  for (const load of unreadable) {
+    notices.length = 0;
+    const { instance, written } = startingPlugin(load, true);
+    await instance.loadSettings();
+    await instance.saveSettings();
+    assert.deepEqual(written, []);
+    // Once for the load, once for the discarded save.
+    assert.equal(notices.length, 2);
+    assert.match(notices[1] ?? "", /not saved/);
+    // The exclusions are in the file we could not read.
+    assert.deepEqual(instance.candidates(), []);
+  }
+});
+
+void test("a first run has no file, so it saves", async () => {
+  const { instance, written } = startingPlugin(() => Promise.resolve(null), false);
+  await instance.loadSettings();
+  await instance.saveSettings();
+  assert.equal(written.length, 1);
+  assert.equal(instance.candidates().length, 1);
+});
+
+void test("once sync delivers a readable file, saving works again", async () => {
+  let data: unknown;
+  const { instance, written } = startingPlugin(() => Promise.resolve(data), true);
+  await instance.loadSettings();
+  data = { excludeFolders: ["keep/"] };
+  await instance.onExternalSettingsChange();
+  await instance.saveSettings();
+  assert.equal(written.length, 1);
+  assert.deepEqual(instance.settings.excludeFolders, ["keep/"]);
+});
+
+// ── Settings synced mid-session ───────────────────────────────────────────────
+
+function syncedPlugin(loadData: () => Promise<unknown>) {
+  const instance = Object.create(TrashCollectionPlugin.prototype) as TrashCollectionPlugin;
+  const settings = migrateSettings({ excludeFolders: ["keep/"] });
+  Object.assign(instance, { settings, loadData, events: { trigger: () => undefined } });
+  return instance;
+}
+
+void test("an unreadable synced data.json keeps the current exclusions", async () => {
+  for (const load of [
+    () => Promise.resolve(undefined),
+    () => Promise.resolve(null),
+    () => Promise.reject(new SyntaxError("half synced")),
+  ]) {
+    const instance = syncedPlugin(load);
+    await instance.onExternalSettingsChange();
+    assert.deepEqual(instance.settings.excludeFolders, ["keep/"]);
+  }
+});
+
+void test("a readable synced file replaces the settings", async () => {
+  const instance = syncedPlugin(() => Promise.resolve({ excludeFolders: ["other/"] }));
+  await instance.onExternalSettingsChange();
+  assert.deepEqual(instance.settings.excludeFolders, ["other/"]);
+});
+
+void test("nothing is offered before links are resolved", async () => {
+  notices.length = 0;
+  const instance = syncedPlugin(() => Promise.resolve(null));
+  Object.assign(instance, {
+    app: {
+      vault: { getMarkdownFiles: () => [{ path: "a.md", stat: { ctime: 0, mtime: 0 } }] },
+      metadataCache: { resolvedLinks: {}, getFileCache: () => ({}), getFirstLinkpathDest: () => null },
+    },
+    linksReady: false,
+  });
+  assert.deepEqual(instance.candidates(), []);
+  await instance.openTriage();
+  assert.equal(notices.length, 1);
+  assert.match(notices[0] ?? "", /index/i);
 });

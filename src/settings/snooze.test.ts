@@ -1,5 +1,5 @@
-import assert from "node:assert/strict";
 import { test } from "node:test";
+import assert from "node:assert/strict";
 import { isSnoozed, snooze, unsnooze } from "./snooze";
 import { migrateSettings } from "./migrate";
 import { renameExclusions } from "./exclusions";
