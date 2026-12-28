@@ -1,6 +1,6 @@
 {
   "name": "obsidian-trash-collection",
-  "version": "0.3.2",
+  "version": "0.4.0",
   "scripts": {
     "dev": "node esbuild.config.mjs",
     "build": "tsc -noEmit -skipLibCheck && node esbuild.config.mjs production",

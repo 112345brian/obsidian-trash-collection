@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.4.0
+
+### Minor Changes
+
+- 0a3043e: Settings are reorganized and written in plain language, with property rules and exclusions on their own pages. You can set how long a kept note is skipped and clear that list, edit a condition by selecting it, and confirm before deleting a group or replacing a shortcut. Note suggestions rank exact matches first and offer your shortcut notes before you type. If the settings file can't be read, the tab says so instead of showing editable defaults.
+- 79f9014: Notes that fail to move to the trash are no longer skipped, the startup notice waits for links to resolve, the code block refreshes when notes change and categorizes only the chosen row, and settings are searchable native lists. Requires Obsidian 1.13.0.
+- b3f96bd: The review is easier to use: each note says why it is offered, the buttons stay in place on long notes, keyboard focus is kept, and you can go back to a note you kept. Kept notes are no longer offered again for 30 days, linking kept notes is off for new installs, and the code block widget says why it is empty and has larger touch targets on phones.
+
+### Patch Changes
+
+- 76ed549: Fewer notes are wrongly offered for trashing: only wikilink `contains` values count as placeholders; numeric and compact frontmatter dates (such as `20261227`) are read correctly, and unreadable ones use the file's creation date; exclusions and conditions match property names in any case, exclusion keys accept `yes`, `True` and `[true]`, and excluded values are found inside nested properties; and settings of the wrong type in `data.json` no longer pass every note.
+- 23a964d: Notes are no longer offered while Obsidian is still indexing, at startup or during a large sync, so linked notes are not mistaken for orphans. Excluded notes and folders stay excluded when renamed or moved. Changing a setting while the settings file is unreadable now says that the change was not saved.
+- 899593e: A note that stops matching while a review is open is kept instead of trashed.
+- f26f4a8: Categorizing no longer replaces text between two horizontal rules, property names match in any case when writing, excluded links cover their unquoted and aliased forms, and more written dates are read.
+- 0b3ce86: Ask before deleting when "Deleted files" is set to "Permanently delete"; swipes must be clearly sideways and ignore scrollable content and links; categorizing keeps a list property's other values; typed shortcut aliases link the target note; arrow keys work in the text field; notes removed while the review is open are skipped; and the frontmatter repair no longer mangles lists or empty frontmatter.
+- 7b9912f: A half-synced settings file no longer drops your exclusions, holding an arrow key trashes only one note, clearing a number field restores its default, and notes are not offered until links are indexed.
+- a5aaef9: A settings file that cannot be read at startup is no longer overwritten with defaults, and no notes are listed until it can be read.
+- 4f28fe9: A note that holds the widget is no longer offered for trashing.
+
 ## 0.3.2 — 2026-09-22
 
 - Build: pinned the Obsidian API typings.
