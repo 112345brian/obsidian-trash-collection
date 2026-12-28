@@ -1,35 +1,116 @@
-.trash-collection-modal {
+.modal.trash-collection-modal {
   width: min(520px, 95vw);
+  /* A fixed height keeps the buttons in the same place from note to note. */
+  height: min(640px, 85vh);
+  height: min(640px, 85dvh);
+  display: flex;
+  flex-direction: column;
+}
+.trash-collection-modal .modal-content {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+.trash-collection-modal .modal-title {
+  overflow-wrap: anywhere;
 }
 .tc-card {
+  flex: 1 1 0;
+  min-height: 6em;
+  overflow-x: hidden;
+  overflow-y: auto;
   border: 1px solid var(--background-modifier-border);
   border-radius: var(--radius-l);
   padding: 14px 16px;
   background: var(--background-secondary);
-  margin-bottom: 16px;
   touch-action: pan-y;
   user-select: none;
+  overflow-wrap: anywhere;
+  transform: translateX(var(--tc-drag, 0px));
+}
+.tc-card--keep { border-color: var(--text-success); }
+.tc-card--trash { border-color: var(--text-error); }
+.tc-card--keep.tc-card--armed {
+  box-shadow: inset 0 0 0 3px var(--text-success);
+}
+.tc-card--trash.tc-card--armed {
+  box-shadow: inset 0 0 0 3px var(--text-error);
+}
+@media (prefers-reduced-motion: reduce) {
+  .tc-card { transform: none; }
 }
 .tc-card-header {
   margin-bottom: 10px;
 }
-.tc-card-title {
-  font-size: 1.1em;
+.trash-collection-modal button.tc-card-title {
+  display: block;
+  width: 100%;
+  height: auto;
+  margin: 0 0 3px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  box-shadow: none;
+  font-family: inherit;
+  font-size: var(--font-ui-large);
   font-weight: 700;
+  line-height: 1.3;
   color: var(--text-normal);
-  margin-bottom: 3px;
-}
-.tc-card-title--link {
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
   cursor: pointer;
 }
-.tc-card-title--link:hover {
+.trash-collection-modal button.tc-card-title:hover {
   color: var(--text-accent);
   text-decoration: underline;
+}
+.tc-card-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin-bottom: 4px;
+}
+.trash-collection-modal button.tc-card-link {
+  height: auto;
+  padding: 4px 0;
+  border: none;
+  background: transparent;
+  box-shadow: none;
+  font-size: var(--font-ui-smaller);
+  color: var(--text-accent);
+  cursor: pointer;
+}
+.trash-collection-modal button.tc-card-hidden {
+  display: none;
+}
+.tc-card-meta,
+.tc-card-reason {
+  font-size: var(--font-ui-smaller);
+  color: var(--text-muted);
+}
+.tc-card-announce {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.tc-card-footer {
+  flex: 0 0 auto;
+  padding-top: 12px;
+  padding-bottom: var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px));
 }
 .tc-card-fm {
   display: flex;
   flex-wrap: wrap;
   gap: 4px 10px;
+  max-height: 9em;
+  overflow-y: auto;
   margin-bottom: 10px;
   padding: 6px 8px;
   background: var(--background-primary-alt);
@@ -40,74 +121,115 @@
   display: flex;
   align-items: baseline;
   gap: 4px;
-  font-size: 0.78em;
+  font-size: var(--font-ui-smaller);
   min-width: 0;
+  max-width: 100%;
 }
 .tc-fm-key {
-  color: var(--text-faint);
+  color: var(--text-muted);
   font-weight: 600;
-  white-space: nowrap;
   flex-shrink: 0;
+  max-width: 50%;
 }
 .tc-fm-key::after {
   content: ":";
 }
 .tc-fm-val {
   color: var(--text-muted);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  max-width: 200px;
-}
-.tc-card-meta {
-  font-size: 0.78em;
-  color: var(--text-faint);
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .tc-meta-sep {
   margin: 0 4px;
 }
 .tc-card-preview {
-  overflow: hidden;
   border-left: 2px solid var(--background-modifier-border);
   padding-left: 10px;
+  font-size: var(--font-ui-small);
+  color: var(--text-muted);
+  line-height: 1.6;
 }
 .tc-card-preview > *:first-child { margin-top: 0 !important; }
 .tc-card-preview > *:last-child { margin-bottom: 0 !important; }
-.tc-card-preview p, .tc-card-preview li, .tc-card-preview span {
-  font-size: 0.83em;
-  color: var(--text-muted);
-  line-height: 1.6;
+.tc-card-preview pre,
+.tc-card-preview table {
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-wrap: normal;
+}
+.tc-card-preview table {
+  display: block;
+}
+.tc-card-preview img {
+  max-width: 100%;
 }
 .tc-actions {
   display: flex;
   gap: 8px;
   justify-content: stretch;
 }
-.tc-btn {
+/* Scoped so Obsidian's own button rules don't win, at rest or on hover. */
+.trash-collection-modal button.tc-btn {
   flex: 1;
   display: flex;
   align-items: center;
   justify-content: center;
   gap: 6px;
+  height: auto;
+  min-height: 44px;
   padding: 8px 12px;
   border-radius: var(--radius-m);
   border: 1px solid var(--background-modifier-border);
   background: var(--background-secondary);
-  color: var(--text-muted);
+  box-shadow: none;
+  color: var(--text-normal);
   cursor: pointer;
-  font-size: 0.85em;
+  font-size: var(--font-ui-small);
   font-family: inherit;
   font-weight: 500;
-  transition: background 0.1s, color 0.1s;
+  white-space: normal;
 }
-.tc-btn-trash:hover { background: var(--background-modifier-error); color: var(--text-error); border-color: var(--text-error); }
-.tc-btn-keep:hover  { background: var(--background-modifier-success, #1a3a1a); color: var(--color-green); border-color: var(--color-green); }
-.tc-btn-open:hover  { background: var(--background-modifier-hover); color: var(--text-normal); }
+.trash-collection-modal button.tc-btn-back {
+  flex: 0 0 auto;
+}
+.trash-collection-modal button.tc-btn-trash {
+  color: var(--text-error);
+}
+.trash-collection-modal button.tc-btn-keep {
+  color: var(--text-success);
+}
+.trash-collection-modal button.tc-btn:hover {
+  background: var(--background-modifier-hover);
+}
+.trash-collection-modal button.tc-btn-trash:hover { border-color: var(--text-error); }
+.trash-collection-modal button.tc-btn-keep:hover { border-color: var(--text-success); }
+.trash-collection-modal button.tc-btn-primary {
+  background: var(--interactive-accent);
+  border-color: var(--interactive-accent);
+  color: var(--text-on-accent);
+}
+.trash-collection-modal button.tc-btn-primary:hover {
+  background: var(--interactive-accent-hover);
+}
+.trash-collection-modal button.tc-btn:focus-visible,
+.trash-collection-modal button.tc-card-title:focus-visible,
+.trash-collection-modal button.tc-card-link:focus-visible {
+  box-shadow: 0 0 0 2px var(--background-modifier-border-focus);
+}
+.trash-collection-modal button.tc-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.tc-pass2-intro {
+  margin-bottom: 8px;
+  color: var(--text-normal);
+}
 .tc-pass2-action {
   margin-bottom: 14px;
 }
 .tc-pass2-label {
-  font-size: 0.82em;
+  display: block;
+  font-size: var(--font-ui-small);
   color: var(--text-muted);
   margin-bottom: 6px;
 }
@@ -124,6 +246,33 @@
 .tc-pass2-input:focus {
   outline: none;
   border-color: var(--text-accent);
+}
+.tc-pass2-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  max-height: 6em;
+  overflow-y: auto;
+}
+.tc-pass2-chips:not(:empty) {
+  margin-top: 8px;
+}
+.trash-collection-modal button.tc-pass2-chip {
+  font-size: var(--font-ui-smaller);
+  border-radius: var(--radius-l);
+}
+.tc-pass2-hint,
+.tc-pass2-problem {
+  font-size: var(--font-ui-smaller);
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+.tc-pass2-hint:not(:empty),
+.tc-pass2-problem:not(:empty) {
+  margin-top: 6px;
+}
+.tc-pass2-problem {
+  color: var(--text-error);
 }
 .tc-settings-input {
   flex: 1;
@@ -146,9 +295,9 @@
 }
 .tc-swipe-hint {
   text-align: center;
-  font-size: 0.72em;
-  color: var(--text-faint);
-  margin-top: 12px;
+  font-size: var(--font-ui-smaller);
+  color: var(--text-muted);
+  margin-top: 8px;
 }
 .tc-empty {
   color: var(--text-muted);

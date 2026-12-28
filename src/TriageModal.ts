@@ -1,15 +1,19 @@
+import * as obsidian from "obsidian";
 import { App, Component, MarkdownRenderer, Modal, Notice, TFile, getFrontMatterInfo, setIcon } from "obsidian";
 import { deletionIsPermanent, noticeNotTrashed, trashNote, type Recheck } from "./trash";
 import { confirmTrash } from "./ConfirmModal";
 import type { TrashCollectionSettings } from "./settings";
+import type { AgeField } from "./defaults";
 import { FileSuggest, resolveAlias } from "./FileSuggest";
 import type { Keeper } from "./snooze";
-import { getAge } from "./candidates";
+import { flagReasons, getAge } from "./candidates";
 import { isList, mergeListValue, placeholderLinks, updateFrontmatterField } from "./frontmatter";
 
 const PREVIEW_LINES = 10;
 
 const SWIPE_DISTANCE = 80;
+/** How far the card follows the finger. */
+const MAX_DRAG = 120;
 /** Gestures starting on these belong to them, not to the card. */
 const NO_SWIPE =
   "a, button, input, textarea, select, label, summary, audio, video, iframe, canvas, pre, table, " +
@@ -32,7 +36,35 @@ function blocksSwipe(target: EventTarget | null, card: HTMLElement): boolean {
   return false;
 }
 
+/** Moves and tints the card under a sideways drag. Looks only: swipeDirection decides what happens. */
+function showDrag(card: HTMLElement, dx: number, dy: number) {
+  const sideways = Math.abs(dx) > 10 && Math.abs(dx) >= 2 * Math.abs(dy);
+  const shift = sideways ? Math.max(-MAX_DRAG, Math.min(MAX_DRAG, dx)) : 0;
+  card.setCssProps?.({ "--tc-drag": `${shift}px` });
+  card.toggleClass?.("tc-card--keep", shift > 0);
+  card.toggleClass?.("tc-card--trash", shift < 0);
+  card.toggleClass?.("tc-card--armed", swipeDirection(dx, dy) !== null);
+}
+
+/** "Created today", "Modified 1 day ago". A frontmatter date may be either, so it is only "Dated". */
+export function ageLabel(ms: number, field: AgeField): string {
+  const verb = field === "mtime" ? "Modified" : field === "ctime" ? "Created" : "Dated";
+  const days = Math.floor(ms / 86_400_000);
+  if (days < 1) return `${verb} today`;
+  return `${verb} ${days} day${days === 1 ? "" : "s"} ago`;
+}
+
+/** A held Enter repeats the click of whatever has focus; each action needs its own press. */
+function ignoreRepeat(event: KeyboardEvent) {
+  if (event.repeat && (event.key === "Enter" || event.key === " ")) event.preventDefault();
+}
+
+function focusControl(el: HTMLElement | undefined) {
+  el?.focus?.({ preventScroll: true });
+}
+
 type Phase = "pass1" | "pass2" | "done";
+type Action = "back" | "trash" | "keep" | "skip" | "link";
 
 export class TriageModal extends Modal {
   private phase: Phase = "pass1";
@@ -45,6 +77,16 @@ export class TriageModal extends Modal {
   private actionInProgress = false;
   private controlsReady = false;
   private renderGeneration = 0;
+  // Optional: nothing below is set until it is first needed.
+  private trashedCount?: number;
+  private linkedCount?: number;
+  /** Opened straight at linking, for notes the user did not review here. */
+  private linkOnly?: boolean;
+  /** The action whose button gets focus on the next note. */
+  private lastAction?: Action;
+  private buttons?: Partial<Record<Action, HTMLElement>>;
+  private liveEl?: HTMLElement;
+  private showLinkProblem?: (message: string) => void;
   private readonly previewComponent = new Component();
 
   constructor(
@@ -58,6 +100,7 @@ export class TriageModal extends Modal {
     super(app);
     if (startAt === "pass2") {
       this.phase = "pass2";
+      this.linkOnly = true;
       this.kept = [...candidates];
     }
   }
@@ -78,6 +121,11 @@ export class TriageModal extends Modal {
       if (!event.repeat) void this.pass1Trash();
       return false;
     });
+    this.scope.register(["Mod"], "z", (event) => {
+      if (this.phase !== "pass1") return true;
+      if (!event.repeat) void this.pass1Back();
+      return false;
+    });
   }
 
   /** Deleted or replaced (by sync, say) since the modal got it. A rename keeps the same object. */
@@ -87,11 +135,40 @@ export class TriageModal extends Modal {
 
   private openNote(file: TFile) {
     // Opening the path of a deleted note would create it again.
-    if (!this.isGone(file)) void this.app.workspace.openLinkText(file.path, "", false);
+    if (this.isGone(file)) {
+      new Notice(`${file.basename} no longer exists.`);
+      return;
+    }
+    this.close();
+    void this.app.workspace.openLinkText(file.path, "", false);
   }
 
   private noticeGone(file: TFile) {
     new Notice(`${file.basename} no longer exists, so it was skipped.`);
+  }
+
+  private isMobile(): boolean {
+    const api: Partial<typeof obsidian> = obsidian;
+    return api.Platform?.isMobile === true;
+  }
+
+  /** Read out by screen readers. The region outlives each render, or nothing is announced. */
+  private announce(text: string) {
+    this.liveEl ??= this.modalEl?.createDiv?.({ cls: "tc-card-announce", attr: { role: "status", "aria-live": "polite" } });
+    this.liveEl?.setText(text);
+  }
+
+  private actionButton(
+    parent: HTMLElement,
+    options: { cls: string; text: string; icon?: string; attr?: Record<string, string> },
+    onPress: () => void,
+  ): HTMLButtonElement {
+    const button = parent.createEl("button", { cls: options.cls, attr: { type: "button", ...options.attr } });
+    if (options.icon) setIcon(button, options.icon);
+    button.createSpan({ text: options.text });
+    button.addEventListener("click", onPress);
+    button.addEventListener("keydown", ignoreRepeat);
+    return button;
   }
 
   // ── render dispatcher ──────────────────────────────────────────────────────
@@ -106,7 +183,40 @@ export class TriageModal extends Modal {
 
   // ── shared card helper ─────────────────────────────────────────────────────
 
-  private async renderNotePreview(container: HTMLElement, file: TFile): Promise<void> {
+  /** The title and note controls. Returns a function that fills in the preview. */
+  private renderNoteHeader(card: HTMLElement, header: HTMLElement, file: TFile): () => Promise<void> {
+    const title = header.createEl("button", {
+      cls: "tc-card-title tc-card-title--link", text: file.basename,
+      attr: { type: "button", "aria-expanded": "false" },
+    });
+    const links = header.createDiv({ cls: "tc-card-links" });
+    const toggle = links.createEl("button", { cls: "tc-card-link", text: "Show full note", attr: { type: "button" } });
+    this.actionButton(links, { cls: "tc-card-link", text: "Open note" }, () => this.openNote(file));
+    let full = false;
+    let body: HTMLElement | undefined;
+
+    const fill = async () => {
+      body ??= card.createDiv({ cls: "tc-card-body" });
+      body.empty?.();
+      // A fresh element each time, so a slower, older render lands nowhere.
+      const truncated = await this.renderNotePreview(body.createDiv(), file, full);
+      toggle.toggleClass?.("tc-card-hidden", !truncated && !full);
+    };
+    const flip = () => {
+      full = !full;
+      title.setAttribute?.("aria-expanded", String(full));
+      toggle.setText?.(full ? "Show less" : "Show full note");
+      void fill();
+    };
+    for (const control of [title, toggle]) {
+      control.addEventListener("click", flip);
+      control.addEventListener("keydown", ignoreRepeat);
+    }
+    return fill;
+  }
+
+  /** True when some of the note was left out. */
+  private async renderNotePreview(container: HTMLElement, file: TFile, full: boolean): Promise<boolean> {
     // Frontmatter
     const fm = this.app.metadataCache.getFileCache(file)?.frontmatter;
     if (fm) {
@@ -124,22 +234,28 @@ export class TriageModal extends Modal {
 
     // Body snippet. A failed read must not stop the buttons from rendering.
     try {
-      await this.renderSnippet(container, file);
+      return await this.renderSnippet(container, file, full);
     } catch (error) {
       console.error("Trash Collection: unable to preview note", error);
       container.createDiv({ cls: "tc-card-preview", text: "Couldn't read this note." });
+      return false;
     }
   }
 
-  private async renderSnippet(container: HTMLElement, file: TFile): Promise<void> {
+  private async renderSnippet(container: HTMLElement, file: TFile, full: boolean): Promise<boolean> {
     const raw = await this.app.vault.cachedRead(file);
-    const body = raw.slice(getFrontMatterInfo(raw).contentStart).trimStart();
-    const lines = body.split("\n");
-    const snippet = lines.slice(0, PREVIEW_LINES).join("\n") + (lines.length > PREVIEW_LINES ? "\n\n…" : "");
-    if (snippet.trim()) {
-      const preview = container.createDiv({ cls: "tc-card-preview" });
-      await MarkdownRenderer.render(this.app, snippet, preview, file.path, this.previewComponent);
+    // The test stub returns nothing here.
+    const body = raw.slice(getFrontMatterInfo(raw)?.contentStart ?? 0).trimStart();
+    if (!body.trim()) {
+      container.createDiv({ cls: "tc-card-preview tc-empty", text: "Empty note" });
+      return false;
     }
+    const lines = body.split("\n");
+    const truncated = !full && lines.length > PREVIEW_LINES;
+    const shown = truncated ? lines.slice(0, PREVIEW_LINES).join("\n") + "\n\n…" : body;
+    const preview = container.createDiv({ cls: "tc-card-preview" });
+    await MarkdownRenderer.render(this.app, shown, preview, file.path, this.previewComponent);
+    return truncated;
   }
 
   // ── Pass 1 ─────────────────────────────────────────────────────────────────
@@ -157,46 +273,92 @@ export class TriageModal extends Modal {
     }
 
     const current = file;
-    const remaining = this.candidates.length - this.pass1Index;
-    titleEl.setText(`Triage (${remaining} left)`);
+    // Going back leaves already-trashed notes ahead; they are not left to review.
+    const remaining = this.candidates.slice(this.pass1Index).filter((f) => !this.isGone(f)).length;
+    titleEl.setText(`Review (${remaining} left)`);
 
-    const card = contentEl.createDiv({ cls: "tc-card" });
+    const card = contentEl.createDiv({ cls: "tc-card", attr: { tabindex: "0" } });
     this.attachSwipe(card, () => void this.pass1Keep(), () => void this.pass1Trash());
 
     const header = card.createDiv({ cls: "tc-card-header" });
-
-    const titleEl2 = header.createDiv({ cls: "tc-card-title tc-card-title--link", text: current.basename });
-    titleEl2.addEventListener("click", () => {
-      this.openNote(current);
-    });
+    const fillPreview = this.renderNoteHeader(card, header, current);
 
     const meta = header.createDiv({ cls: "tc-card-meta" });
-    const age = Math.floor(getAge(this.app, current, this.settings) / 86_400_000);
-    meta.createSpan({ text: `${age} day${age === 1 ? "" : "s"} ago` });
+    meta.createSpan({ text: ageLabel(getAge(this.app, current, this.settings), this.settings.ageField) });
     if (current.parent?.name && current.parent.name !== "/") {
       meta.createSpan({ cls: "tc-meta-sep", text: "·" });
       meta.createSpan({ text: current.parent.name });
     }
+    const reasons = this.reasonsFor(current);
+    if (reasons.length > 0) header.createDiv({ cls: "tc-card-reason", text: reasons.join(" · ") });
 
-    await this.renderNotePreview(card, current);
+    // Buttons. Drawn before the preview loads, so they never blink out between notes.
+    const footer = contentEl.createDiv({ cls: "tc-card-footer" });
+    const actions = footer.createDiv({ cls: "tc-actions" });
+    const permanent = deletionIsPermanent(this.app);
+
+    const previous = this.backTarget();
+    const back = this.actionButton(actions, {
+      cls: "tc-btn tc-btn-back", text: "Back", icon: "undo-2",
+      attr: previous
+        ? { "aria-label": `Back to ${previous.file.basename} and undo keeping it` }
+        : { disabled: "true" },
+    }, () => void this.pass1Back());
+    const trash = this.actionButton(actions, {
+      cls: "tc-btn tc-btn-trash", text: permanent ? "Delete permanently" : "Trash", icon: "trash",
+    }, () => void this.pass1Trash());
+    const keep = this.actionButton(actions, { cls: "tc-btn tc-btn-keep", text: "Keep", icon: "check" }, () => void this.pass1Keep());
+    this.buttons = { back, trash, keep };
+
+    const verb = permanent ? "delete permanently" : "trash";
+    footer.createDiv({
+      cls: "tc-swipe-hint",
+      text: this.isMobile() ? `Swipe left to ${verb} · right to keep` : `← key: ${verb} · → key: keep`,
+    });
+
+    await fillPreview();
     if (generation !== this.renderGeneration || this.phase !== "pass1" || current !== this.candidates[this.pass1Index]) return;
 
-    // Buttons
-    const actions = contentEl.createDiv({ cls: "tc-actions" });
-
-    const permanent = deletionIsPermanent(this.app);
-    const trashBtn = actions.createEl("button", { cls: "tc-btn tc-btn-trash" });
-    setIcon(trashBtn, "trash");
-    trashBtn.createSpan({ text: permanent ? "Delete permanently" : "Trash" });
-    trashBtn.addEventListener("click", () => void this.pass1Trash());
-
-    const keepBtn = actions.createEl("button", { cls: "tc-btn tc-btn-keep" });
-    setIcon(keepBtn, "check");
-    keepBtn.createSpan({ text: "Keep" });
-    keepBtn.addEventListener("click", () => void this.pass1Keep());
-
-    contentEl.createDiv({ cls: "tc-swipe-hint", text: `← ${permanent ? "delete permanently" : "trash"} · keep →  ·  arrow keys on desktop` });
     this.controlsReady = true;
+    const wanted = this.lastAction === "back" && !previous ? "keep" : this.lastAction;
+    focusControl(this.buttons[wanted ?? "keep"] ?? keep);
+    this.announce(`${current.basename}. ${remaining} left.`);
+  }
+
+  private reasonsFor(file: TFile): string[] {
+    try {
+      return flagReasons(this.app, file, this.settings);
+    } catch (error) {
+      console.warn("Trash Collection: unable to say why a note was offered", error);
+      return [];
+    }
+  }
+
+  /** The latest kept note before this one. Trashed notes cannot be brought back, so they are passed over. */
+  private backTarget(): { index: number; file: TFile } | null {
+    for (let index = this.pass1Index - 1; index >= 0; index--) {
+      const file = this.candidates[index];
+      if (file && this.kept.includes(file) && !this.isGone(file)) return { index, file };
+    }
+    return null;
+  }
+
+  private async pass1Back() {
+    if (this.actionInProgress || !this.controlsReady || this.phase !== "pass1") return;
+    const previous = this.backTarget();
+    if (!previous) return;
+
+    this.actionInProgress = true;
+    this.controlsReady = false;
+    this.lastAction = "back";
+    try {
+      this.keeper?.unkeep(previous.file);
+      this.kept.splice(this.kept.lastIndexOf(previous.file), 1);
+      this.pass1Index = previous.index;
+      await this.render();
+    } finally {
+      this.actionInProgress = false;
+    }
   }
 
   private async pass1Trash() {
@@ -207,10 +369,12 @@ export class TriageModal extends Modal {
     const generation = this.renderGeneration;
     this.actionInProgress = true;
     this.controlsReady = false;
+    this.lastAction = "trash";
     try {
       if (!this.isGone(file) && deletionIsPermanent(this.app)) {
         if (!(await this.confirm(this.app, file))) {
           this.controlsReady = true;
+          focusControl(this.buttons?.trash);
           return;
         }
         // The modal was closed while the question was open.
@@ -226,9 +390,13 @@ export class TriageModal extends Modal {
         return;
       } else if (still === "no") {
         noticeNotTrashed(file, still);
-      } else if (!(await trashNote(this.app, file)) && !this.isGone(file)) {
-        this.controlsReady = true;
-        return;
+      } else if (!(await trashNote(this.app, file))) {
+        if (!this.isGone(file)) {
+          this.controlsReady = true;
+          return;
+        }
+      } else {
+        this.trashedCount = (this.trashedCount ?? 0) + 1;
       }
       this.pass1Index++;
       await this.render();
@@ -244,6 +412,7 @@ export class TriageModal extends Modal {
 
     this.actionInProgress = true;
     this.controlsReady = false;
+    this.lastAction = "keep";
     try {
       if (this.isGone(file)) this.noticeGone(file);
       else {
@@ -270,59 +439,137 @@ export class TriageModal extends Modal {
     const file = next;
 
     const remaining = this.kept.length - this.pass2Index;
-    titleEl.setText(`Link notes (${remaining} left)`);
-
-    const card = contentEl.createDiv({ cls: "tc-card" });
-
-    const titleEl2 = card.createDiv({ cls: "tc-card-title tc-card-title--link", text: file.basename });
-    titleEl2.addEventListener("click", () => {
-      this.openNote(file);
+    const single = this.linkOnly && this.kept.length === 1;
+    titleEl.setText(single ? "Link note" : `Link notes (${remaining} left)`);
+    contentEl.createDiv({
+      cls: "tc-pass2-intro",
+      text: this.linkOnly ? "Link this note to a parent note?" : `Kept ${this.kept.length}. Link them to a parent note?`,
     });
 
-    await this.renderNotePreview(card, file);
-    if (generation !== this.renderGeneration || this.phase !== "pass2" || file !== this.kept[this.pass2Index]) return;
+    const card = contentEl.createDiv({ cls: "tc-card", attr: { tabindex: "0" } });
+    const header = card.createDiv({ cls: "tc-card-header" });
+    const fillPreview = this.renderNoteHeader(card, header, file);
 
     // Action UI
     const { pass2Action, shortcuts } = this.settings;
-    const actionEl = contentEl.createDiv({ cls: "tc-pass2-action" });
+    const replacing = pass2Action.type === "replace-link";
+    const configured = (replacing ? pass2Action.findLink : pass2Action.frontmatterKey).trim() !== "";
+    const footer = contentEl.createDiv({ cls: "tc-card-footer" });
+    const actionEl = footer.createDiv({ cls: "tc-pass2-action" });
 
-    const label = pass2Action.type === "replace-link"
-      ? `Replace ${pass2Action.findLink} with:`
-      : `Set frontmatter "${pass2Action.frontmatterKey}" to:`;
-    actionEl.createDiv({ cls: "tc-pass2-label", text: label });
-
-    const input = actionEl.createEl("input", { cls: "tc-pass2-input", type: "text" });
+    actionEl.createEl("label", {
+      cls: "tc-pass2-label",
+      text: replacing
+        ? `Link to (replaces ${pass2Action.findLink}):`
+        : `Link to (saved in the "${pass2Action.frontmatterKey}" property):`,
+      attr: { for: "tc-pass2-input" },
+    });
+    const input = actionEl.createEl("input", { cls: "tc-pass2-input", type: "text", attr: { id: "tc-pass2-input" } });
     input.placeholder = "Type a note name…";
+    const chips = actionEl.createDiv({ cls: "tc-pass2-chips" });
+    const hint = actionEl.createDiv({ cls: "tc-pass2-hint", attr: { "aria-live": "polite" } });
+    const problem = actionEl.createDiv({ cls: "tc-pass2-problem", attr: { role: "alert" } });
+
     let selectedFile: TFile | null = null;
-    const fileSuggest = new FileSuggest(this.app, input, shortcuts);
+    const fileSuggest = new FileSuggest(this.app, input, shortcuts, file);
     this.fileSuggest = fileSuggest;
+
+    // Buttons
+    const actions = footer.createDiv({ cls: "tc-actions" });
+    this.actionButton(actions, {
+      cls: "tc-btn", text: "Finish", attr: { "aria-label": "Finish now. Links already made are saved." },
+    }, () => void this.pass2Finish());
+    const skip = this.actionButton(actions, { cls: "tc-btn", text: "Skip" }, () => void this.pass2Skip());
+    const link = this.actionButton(actions, { cls: "tc-btn tc-btn-keep", text: "Link", icon: "link" },
+      () => void this.pass2Apply(file, input.value, selectedFile));
+    this.buttons = { skip, link };
+
+    const update = () => {
+      const typed = input.value.trim();
+      link.disabled = !configured || !typed;
+      hint.setText?.(configured && typed && !this.findTarget(file, typed, selectedFile)
+        ? `No note matches "${typed}". Link will create a new link.`
+        : "");
+    };
+    const showProblem = (message: string) => {
+      problem.setText?.(message);
+      skip.addClass?.("tc-btn-primary");
+    };
+    this.showLinkProblem = showProblem;
+    input.addEventListener("input", update);
     fileSuggest.onSelect((f) => {
       selectedFile = f;
       fileSuggest.setValue(f.basename);
       // Left open, it would keep taking Enter.
       fileSuggest.close();
+      update();
     });
 
-    // Buttons
-    const actions = contentEl.createDiv({ cls: "tc-actions" });
-
-    const skipBtn = actions.createEl("button", { cls: "tc-btn" });
-    skipBtn.createSpan({ text: "Skip" });
-    skipBtn.addEventListener("click", () => void this.pass2Skip());
-
-    const applyBtn = actions.createEl("button", { cls: "tc-btn tc-btn-keep" });
-    setIcon(applyBtn, "check");
-    applyBtn.createSpan({ text: "Apply" });
-    applyBtn.addEventListener("click", () => void this.pass2Apply(file, input.value, selectedFile));
+    const seen = new Set<string>();
+    for (const alias of Object.keys(shortcuts)) {
+      const target = resolveAlias(shortcuts, alias);
+      if (target === null || seen.has(target)) continue;
+      seen.add(target);
+      this.actionButton(chips, {
+        cls: "tc-pass2-chip", text: target, attr: { "aria-label": `${target} (shortcut: ${alias})` },
+      }, () => {
+        const note = this.app.metadataCache.getFirstLinkpathDest(target, file.path);
+        selectedFile = note;
+        input.value = note ? note.basename : alias;
+        update();
+      });
+    }
 
     input.addEventListener("keydown", (e) => {
       // defaultPrevented: the suggester used this Enter to pick a note.
-      if (e.key !== "Enter" || e.isComposing || e.defaultPrevented) return;
-      applyBtn.click();
+      if (e.key !== "Enter" || e.repeat || e.isComposing || e.defaultPrevented) return;
+      link.click();
     });
+    update();
+    if (!configured) {
+      showProblem(replacing
+        ? "No placeholder link is set in the Trash Collection settings, so notes can't be linked. Set one, or skip."
+        : "No property name is set in the Trash Collection settings, so notes can't be linked. Set one, or skip.");
+    }
+
+    await fillPreview();
+    let missing = false;
+    if (configured && replacing) {
+      try {
+        missing = !(await this.app.vault.cachedRead(file)).includes(pass2Action.findLink);
+      } catch (error) {
+        console.warn("Trash Collection: unable to check for the placeholder link", error);
+      }
+    }
+    if (generation !== this.renderGeneration || this.phase !== "pass2" || file !== this.kept[this.pass2Index]) return;
+    if (missing) showProblem(`${pass2Action.findLink} is not in this note, so there is nothing to replace. Skip it.`);
 
     this.controlsReady = true;
-    window.setTimeout(() => input.focus(), 50);
+    this.announce(`${file.basename}. ${remaining} left to link.`);
+    // On a phone a focused input opens the keyboard over the note.
+    if (this.isMobile()) focusControl(skip);
+    else window.setTimeout(() => focusControl(input), 50);
+  }
+
+  /** The note the typed text would link to, if there is one. */
+  private findTarget(source: TFile, typed: string, selectedFile: TFile | null): TFile | null {
+    if (selectedFile && selectedFile.basename === typed) return selectedFile;
+    const name = (resolveAlias(this.settings.shortcuts, typed) ?? typed).split(/[#|]/)[0] ?? "";
+    return this.app.metadataCache.getFirstLinkpathDest(name, source.path);
+  }
+
+  private async pass2Finish() {
+    if (this.actionInProgress || !this.controlsReady || this.phase !== "pass2") return;
+
+    this.actionInProgress = true;
+    this.controlsReady = false;
+    try {
+      this.phase = "done";
+      this.fileSuggest?.close();
+      await this.render();
+    } finally {
+      this.actionInProgress = false;
+    }
   }
 
   private async pass2Apply(file: TFile, value: string, selectedFile: TFile | null) {
@@ -331,6 +578,7 @@ export class TriageModal extends Modal {
 
     this.actionInProgress = true;
     this.controlsReady = false;
+    this.lastAction = "link";
     try {
       const typed = value.trim();
       if (this.isGone(file)) {
@@ -341,6 +589,7 @@ export class TriageModal extends Modal {
           this.controlsReady = true;
           return;
         }
+        this.linkedCount = (this.linkedCount ?? 0) + 1;
       }
       this.pass2Index++;
       await this.render();
@@ -380,17 +629,26 @@ export class TriageModal extends Modal {
   private async applyPass2Action(file: TFile, wikilink: string): Promise<boolean> {
     const { pass2Action } = this.settings;
 
-    if (pass2Action.type !== "replace-link") {
+    const replacing = pass2Action.type === "replace-link";
+    // A blank setting would change nothing, or replace every run of spaces.
+    if ((replacing ? pass2Action.findLink : pass2Action.frontmatterKey)?.trim() === "") {
+      new Notice("Linking isn't set up in the Trash Collection settings; nothing was changed.");
+      return false;
+    }
+    if (!replacing) {
       await this.applyFrontmatterAction(file, wikilink);
       return true;
     }
-    if (!pass2Action.findLink) return true;
     let found = false;
     await this.app.vault.process(file, (content) => {
       found = content.includes(pass2Action.findLink);
       return content.split(pass2Action.findLink).join(wikilink);
     });
-    if (!found) new Notice(`${pass2Action.findLink} is not in ${file.basename}; nothing was changed. Skip it or fix the note.`);
+    if (!found) {
+      const message = `${pass2Action.findLink} is not in ${file.basename}; nothing was changed. Skip it or fix the note.`;
+      new Notice(message);
+      this.showLinkProblem?.(message);
+    }
     return found;
   }
 
@@ -420,28 +678,49 @@ export class TriageModal extends Modal {
   // ── Done ───────────────────────────────────────────────────────────────────
 
   private renderDone() {
-    this.titleEl.setText("All done");
-    this.contentEl.empty();
-    this.contentEl.createEl("p", { text: "Nothing left to review.", cls: "tc-empty" });
+    const { contentEl, titleEl } = this;
+    titleEl.setText(this.linkOnly ? "Done" : "All done");
+    contentEl.empty();
+
+    const trashed = this.trashedCount ?? 0;
+    const linked = this.linkedCount ?? 0;
+    const tally = this.linkOnly
+      ? [linked > 0 ? `Linked ${linked}` : "Nothing was changed"]
+      : [
+        `${deletionIsPermanent(this.app) ? "Deleted" : "Trashed"} ${trashed}`,
+        `Kept ${this.kept?.length ?? 0}`,
+        ...(this.settings?.pass2Enabled ? [`Linked ${linked}`] : []),
+      ];
+    const summary = tally.join(" · ");
+    contentEl.createEl("p", { text: summary, cls: "tc-empty" });
+    const actions = contentEl.createDiv({ cls: "tc-card-footer" }).createDiv({ cls: "tc-actions" });
+    const close = this.actionButton(actions, { cls: "tc-btn", text: "Close" }, () => this.close());
+    this.buttons = {};
+    focusControl(close);
+    this.announce(`Done. ${summary}`);
   }
 
   // ── Swipe ──────────────────────────────────────────────────────────────────
 
   private attachSwipe(el: HTMLElement, onRight: () => void, onLeft: () => void) {
     let start: { x: number; y: number } | null = null;
-    const cancel = () => { start = null; };
+    const cancel = () => { start = null; showDrag(el, 0, 0); };
     el.addEventListener("touchstart", (e) => {
       const touch = e.touches[0];
       start = touch && e.touches.length === 1 && !blocksSwipe(e.target, el)
         ? { x: touch.clientX, y: touch.clientY }
         : null;
     }, { passive: true });
-    el.addEventListener("touchmove", (e) => { if (e.touches.length > 1) cancel(); }, { passive: true });
+    el.addEventListener("touchmove", (e) => {
+      const touch = e.touches[0];
+      if (e.touches.length > 1) cancel();
+      else if (start && touch) showDrag(el, touch.clientX - start.x, touch.clientY - start.y);
+    }, { passive: true });
     el.addEventListener("touchcancel", cancel);
     el.addEventListener("touchend", (e) => {
       const touch = e.changedTouches[0];
       const from = start;
-      start = null;
+      cancel();
       if (!from || !touch || e.touches.length > 0) return;
       const direction = swipeDirection(touch.clientX - from.x, touch.clientY - from.y);
       if (direction === "right") onRight();
