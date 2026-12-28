@@ -1,6 +1,6 @@
 # Obsidian Trash Collection
 
-A triage plugin for Obsidian that surfaces notes that have gone stale — orphans, uncategorized drafts, or anything matching your own frontmatter rules — and lets you delete or link them in a single pass.
+A triage plugin for Obsidian that surfaces notes that have gone stale — orphans, unfiled drafts, or anything matching your own frontmatter rules — and lets you delete or link them in a single pass.
 
 ## What it does
 
@@ -12,11 +12,11 @@ Manual install: build (`npm run build`) or download a release, copy `main.js`, `
 
 ## Usage
 
-### Opening the triage modal
+### Opening the review
 
 - **Ribbon icon** (trash can) — opens the review modal
 - **Command palette** → "Trash collection: Review stale notes"
-- **Startup notification** — optional notice on launch when candidates exist; click it to open triage
+- **Startup notification** — optional notice on launch when candidates exist; select it to start the review
 
 ### Code block widget
 
@@ -39,7 +39,9 @@ maxItems: 5
 
 ### Review modal (Pass 1)
 
-Each card shows the note name, age, frontmatter properties, and a body preview. Swipe left / press **←** to trash, swipe right / press **→** to keep. Click the title to open the note without closing the modal. A swipe must be clearly sideways, and one that starts on a link, table or code block does nothing. A note that stops matching while the review is open is kept.
+Each card shows the note name, age, why the note is offered, its properties and a body preview. Swipe left / press **←** to trash, swipe right / press **→** to keep. **Back** (or **Cmd/Ctrl+Z**) returns to the last kept note; a trashed note is restored from the trash, not from the review. Select the title to read the whole note, or use **Open note** to close the review and open it. A swipe must be clearly sideways, and one that starts on a link, table or code block does nothing. A note that stops matching while the review is open is kept.
+
+A kept note is not offered again for 30 days (configurable; 0 offers it every time).
 
 Nothing is listed while Obsidian is still indexing links. This relies on internal parts of Obsidian; if a future version changes them, the plugin lists nothing and says so.
 
@@ -115,7 +117,7 @@ Excluded notes and folders follow renames and moves made while the plugin is run
 
 ## Public API
 
-Other plugins can read the current candidate list without opening the triage modal. The plugin is not an npm package; reach it through the app:
+Other plugins can read the current candidate list without opening the review. The plugin is not an npm package; reach it through the app:
 
 ```ts
 const api = (app as any).plugins?.plugins?.["trash-collection"]?.api;
