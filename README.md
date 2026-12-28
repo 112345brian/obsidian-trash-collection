@@ -84,7 +84,7 @@ A note is flagged when *both* `instance-of` and `part-of` are empty, **or** when
 
 In strict orphan mode, `contains` values written as `[[wikilinks]]` are treated as placeholders: links to them don't count as real connections. Property names match regardless of case. A condition with a blank value never matches.
 
-With the frontmatter age field, dates can be `YYYY-MM-DD` (or with `/`), optionally with a time, `YYYYMMDD`, `YYYYMMDDHHmm`, `YYYYMMDDHHmmss` or milliseconds since 1970. Without a time zone they are local time. Anything else falls back to the file's creation date.
+With the frontmatter age field, dates can be `YYYY-MM-DD` (or with `/` or `.`), `12/20/2026` (month first), `December 20, 2026`, `20 Dec 2026`, optionally with a time, `YYYYMMDD`, `YYYYMMDDHHmm`, `YYYYMMDDHHmmss` or milliseconds since 1970. Without a time zone they are local time. Anything else falls back to the file's creation date.
 
 ### Exclusions
 
