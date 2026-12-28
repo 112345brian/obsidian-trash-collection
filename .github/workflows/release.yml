@@ -17,6 +17,10 @@ jobs:
         with:
           node-version: 24
           cache: npm
+      - name: Check the tag matches manifest.json
+        env:
+          TAG: ${{ github.ref_name }}
+        run: node scripts/check-release-tag.mjs "$TAG"
       - run: npm ci
       - run: npm run lint
       - run: npm test

@@ -5,7 +5,8 @@
     "dev": "node esbuild.config.mjs",
     "build": "tsc -noEmit -skipLibCheck && node esbuild.config.mjs production",
     "test": "node scripts/run-tests.mjs",
-    "lint": "eslint ."
+    "lint": "eslint .",
+    "version-packages": "changeset version && node scripts/sync-version.mjs"
   },
   "devDependencies": {
     "@changesets/cli": "^3.0.2",

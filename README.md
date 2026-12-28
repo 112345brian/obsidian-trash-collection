@@ -119,7 +119,7 @@ if (api?.version === 1) {
 
 ## Releasing
 
-User-visible changes include a [Changeset](.changeset/README.md). Before a release, run `npx changeset status`, then `npx changeset version`; commit the generated version and changelog changes and create an annotated version tag without a `v` prefix. The release workflow builds it, attests the files and opens a draft release.
+User-visible changes include a [Changeset](.changeset/README.md), which also describes the release steps. In short: `npm run version-packages`, commit, then tag the commit with the bare version (`1.2.3`, no `v` prefix).
 
 ## License
 

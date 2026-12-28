@@ -7,6 +7,7 @@ export default defineConfig(
 		'node_modules',
 		'dist',
 		'.claude',
+		'.test-tmp',
 		'.changeset',
 		'esbuild.config.mjs',
 		'scripts/*.mjs',
