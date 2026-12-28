@@ -3,19 +3,10 @@ import { FolderSuggest, NoteSuggest } from "./FileSuggest";
 import { PromptModal, type PromptField } from "./PromptModal";
 import type TrashCollectionPlugin from "./plugin";
 import {
-  DEFAULT_SETTINGS, VALUELESS_OPS,
+  DEFAULT_SETTINGS, OP_LABELS, VALUELESS_OPS,
   type ConditionMode, type FrontmatterOp,
 } from "./defaults";
 export * from "./defaults";
-
-const OP_LABELS: Record<FrontmatterOp, string> = {
-  "contains": "contains",
-  "not-contains": "doesn't contain",
-  "equals": "equals",
-  "not-equals": "doesn't equal",
-  "is-set": "is filled in",
-  "is-empty": "is empty",
-};
 
 export class TrashCollectionSettingsTab extends PluginSettingTab {
   constructor(app: App, private plugin: TrashCollectionPlugin) {

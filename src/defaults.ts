@@ -10,6 +10,15 @@ export type FrontmatterOp =
   | "is-set"
   | "is-empty";
 
+export const OP_LABELS: Record<FrontmatterOp, string> = {
+  "contains": "contains",
+  "not-contains": "doesn't contain",
+  "equals": "equals",
+  "not-equals": "doesn't equal",
+  "is-set": "is filled in",
+  "is-empty": "is empty",
+};
+
 // Operators that test presence only — the value field is ignored for these.
 export const VALUELESS_OPS: FrontmatterOp[] = ["is-set", "is-empty"];
 
@@ -59,6 +68,11 @@ export interface TrashCollectionSettings {
   // Widget
   blockMaxItems: number;
 
+  // Kept notes are not offered again for this many days (0 = offer again at once).
+  keepSnoozeDays: number;
+  /** Note path → when it was kept (epoch ms). */
+  keptNotes: Record<string, number>;
+
   // Pass 2
   pass2Enabled: boolean;
   pass2Action: Pass2Action;
@@ -82,7 +96,9 @@ export const DEFAULT_SETTINGS: TrashCollectionSettings = {
   lastNotified: 0,
   blockMaxItems: 0,
   notifyIntervalDays: 1,
-  pass2Enabled: true,
+  keepSnoozeDays: 30,
+  keptNotes: {},
+  pass2Enabled: false,
   pass2Action: {
     type: "replace-link",
     findLink: "[[Unique Notes]]",

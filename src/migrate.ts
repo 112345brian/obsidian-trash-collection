@@ -84,6 +84,11 @@ function sanitize(s: TrashCollectionSettings): TrashCollectionSettings {
     lastNotified: number(s.lastNotified, d.lastNotified),
     notifyIntervalDays: number(s.notifyIntervalDays, d.notifyIntervalDays),
     blockMaxItems: number(s.blockMaxItems, d.blockMaxItems),
+    keepSnoozeDays: number(s.keepSnoozeDays, d.keepSnoozeDays),
+    keptNotes: Object.fromEntries(
+      Object.entries(isObject(s.keptNotes) ? s.keptNotes : {})
+        .filter((e): e is [string, number] => typeof e[1] === "number" && Number.isFinite(e[1])),
+    ),
     pass2Enabled: bool(s.pass2Enabled, d.pass2Enabled),
     pass2Action: {
       type: oneOf(action.type, ["replace-link", "add-frontmatter"], d.pass2Action.type),

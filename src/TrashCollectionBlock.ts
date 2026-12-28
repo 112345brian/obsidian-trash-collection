@@ -4,6 +4,7 @@ import { getAge } from "./candidates";
 import { confirmTrash } from "./ConfirmModal";
 import { noticeNotTrashed, trashNote, type Recheck } from "./trash";
 import { TriageModal } from "./TriageModal";
+import type { Keeper } from "./snooze";
 
 function parseBlockMax(source: string): number {
   const m = source.match(/maxItems:\s*(\d+)/);
@@ -18,6 +19,8 @@ export class TrashCollectionBlock extends MarkdownRenderChild {
     private getSettings: () => TrashCollectionSettings,
     private listCandidates: () => TFile[],
     private recheck: Recheck,
+    private keeper: Keeper,
+    private emptyMessage: () => string,
     private events: Events,
     private source: string,
     el: HTMLElement,
@@ -41,8 +44,10 @@ export class TrashCollectionBlock extends MarkdownRenderChild {
     const settings = this.getSettings();
     const candidates = this.listCandidates();
 
-    // Totally hidden when nothing to show
-    if (candidates.length === 0) return;
+    if (candidates.length === 0) {
+      this.containerEl.createDiv({ cls: "tc-block tc-block-empty", text: this.emptyMessage() });
+      return;
+    }
 
     const blockMax = parseBlockMax(this.source);
     const effectiveMax = blockMax >= 0 ? blockMax : settings.blockMaxItems;
@@ -59,7 +64,7 @@ export class TrashCollectionBlock extends MarkdownRenderChild {
     const reviewBtn = header.createEl("button", { cls: "tc-block-review-btn" });
     reviewBtn.textContent = "Review all";
     reviewBtn.addEventListener("click", () => {
-      new TriageModal(this.app, candidates, settings, this.recheck).open();
+      new TriageModal(this.app, candidates, settings, this.recheck, "pass1", this.keeper).open();
     });
 
     const list = root.createDiv({ cls: "tc-block-list" });
@@ -104,7 +109,7 @@ export class TrashCollectionBlock extends MarkdownRenderChild {
       setIcon(categorizeBtn, "link");
       categorizeBtn.createSpan({ text: "Categorize" });
       categorizeBtn.addEventListener("click", () => {
-        new TriageModal(this.app, [file], settings, this.recheck, "pass2").open();
+        new TriageModal(this.app, [file], settings, this.recheck, "pass2", this.keeper).open();
       });
     }
 

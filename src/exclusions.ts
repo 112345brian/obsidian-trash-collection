@@ -23,7 +23,12 @@ export function renameExclusions(
 
   const changed = (before: string[], after: string[]) =>
     before.length !== after.length || before.some((value, i) => value !== after[i]);
-  if (!changed(settings.excludeNotes, notes) && !changed(settings.excludeFolders, folders)) return false;
+  const kept = Object.entries(settings.keptNotes)
+    .map(([note, at]): [string, number] => [note === oldPath ? newPath : move(note), at]);
+  const keptMoved = kept.some(([note]) => !Object.prototype.hasOwnProperty.call(settings.keptNotes, note));
+
+  if (!keptMoved && !changed(settings.excludeNotes, notes) && !changed(settings.excludeFolders, folders)) return false;
+  settings.keptNotes = Object.fromEntries(kept);
   settings.excludeNotes = [...new Set(notes)];
   settings.excludeFolders = [...new Set(folders)];
   return true;

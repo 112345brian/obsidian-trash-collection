@@ -1,6 +1,7 @@
 import { Events, Notice, Plugin, type TAbstractFile, type TFile } from "obsidian";
 import { canDetectIndexing, isIndexingComplete, whenIndexingAgainComplete, whenLinksResolved } from "./startup";
 import { renameExclusions } from "./exclusions";
+import { snooze, unsnooze, type Keeper } from "./snooze";
 import { TrashCollectionSettings, TrashCollectionSettingsTab } from "./settings";
 import { getCandidates } from "./candidates";
 import { TriageModal } from "./TriageModal";
@@ -30,6 +31,10 @@ export default class TrashCollectionPlugin extends Plugin {
   /** Renames seen while the settings were unreadable, to apply once they arrive. */
   private missedRenames?: [string, string][];
   private saving?: Promise<void>;
+  private readonly keeper: Keeper = {
+    keep: (file) => { snooze(this.settings, file.path); void this.saveSettings(); },
+    unkeep: (file) => { unsnooze(this.settings, file.path); void this.saveSettings(); },
+  };
 
   async onload() {
     await this.loadSettings();
@@ -47,12 +52,12 @@ export default class TrashCollectionPlugin extends Plugin {
 
     this.addCommand({
       id: "open-triage",
-      name: "Review orphan notes",
+      name: "Review stale notes",
       callback: () => void this.openTriage(),
     });
 
     this.registerMarkdownCodeBlockProcessor("trash-collection", (source, el, ctx) => {
-      const block = new TrashCollectionBlock(this.app, () => this.settings, () => this.candidates(), (file) => this.recheck(file), this.events, source, el);
+      const block = new TrashCollectionBlock(this.app, () => this.settings, () => this.candidates(), (file) => this.recheck(file), this.keeper, () => this.emptyMessage(), this.events, source, el);
       ctx.addChild(block);
     });
 
@@ -79,6 +84,20 @@ export default class TrashCollectionPlugin extends Plugin {
       return [];
     }
     return getCandidates(this.app, this.settings);
+  }
+
+  /** True when the settings file exists but could not be read. */
+  get settingsUnreadable(): boolean {
+    return this.unreadable;
+  }
+
+  /** Why there is nothing to review. */
+  emptyMessage(): string {
+    if (this.unreadable) return "Trash Collection can't read its settings, so no notes are listed.";
+    if (!isIndexingComplete(this.app)) {
+      return canDetectIndexing(this.app) ? "Still indexing links…" : INDEXING_UNKNOWN_MESSAGE;
+    }
+    return "Nothing to review. New, excluded and recently kept notes are skipped.";
   }
 
   /** Whether a note listed earlier still qualifies. */
@@ -118,10 +137,10 @@ export default class TrashCollectionPlugin extends Plugin {
     }
     const candidates = this.candidates();
     if (candidates.length === 0) {
-      new Notice("No orphan notes to review.");
+      new Notice(this.emptyMessage());
       return;
     }
-    new TriageModal(this.app, candidates, this.settings, (file) => this.recheck(file)).open();
+    new TriageModal(this.app, candidates, this.settings, (file) => this.recheck(file), "pass1", this.keeper).open();
   }
 
   async maybeNotify() {
@@ -137,7 +156,7 @@ export default class TrashCollectionPlugin extends Plugin {
     await this.saveSettings();
 
     new Notice(
-      `${candidates.length} orphan note${candidates.length === 1 ? "" : "s"} older than ${orphanAge} ${orphanAgeUnit} — tap to review.`,
+      `${candidates.length} note${candidates.length === 1 ? "" : "s"} older than ${orphanAge} ${orphanAge === 1 ? orphanAgeUnit.slice(0, -1) : orphanAgeUnit} to review. Tap here.`,
       8000
     ).messageEl.addEventListener("click", () => void this.openTriage());
   }

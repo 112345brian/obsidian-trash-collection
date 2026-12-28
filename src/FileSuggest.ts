@@ -15,7 +15,7 @@ export function resolveAlias(shortcuts: Record<string, string>, typed: string): 
 export class FileSuggest extends AbstractInputSuggest<TFile> {
   private shortcuts: Record<string, string>;
 
-  constructor(app: App, inputEl: HTMLInputElement, shortcuts: Record<string, string> = {}) {
+  constructor(app: App, inputEl: HTMLInputElement, shortcuts: Record<string, string> = {}, private readonly exclude?: TFile) {
     super(app, inputEl);
     this.shortcuts = shortcuts;
   }

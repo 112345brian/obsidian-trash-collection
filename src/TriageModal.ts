@@ -3,6 +3,7 @@ import { deletionIsPermanent, noticeNotTrashed, trashNote, type Recheck } from "
 import { confirmTrash } from "./ConfirmModal";
 import type { TrashCollectionSettings } from "./settings";
 import { FileSuggest, resolveAlias } from "./FileSuggest";
+import type { Keeper } from "./snooze";
 import { getAge } from "./candidates";
 import { isList, mergeListValue, placeholderLinks, updateFrontmatterField } from "./frontmatter";
 
@@ -51,7 +52,8 @@ export class TriageModal extends Modal {
     private candidates: TFile[],
     private settings: TrashCollectionSettings,
     private recheck: Recheck,
-    startAt: "pass1" | "pass2" = "pass1"
+    startAt: "pass1" | "pass2" = "pass1",
+    private keeper?: Keeper
   ) {
     super(app);
     if (startAt === "pass2") {
@@ -244,7 +246,10 @@ export class TriageModal extends Modal {
     this.controlsReady = false;
     try {
       if (this.isGone(file)) this.noticeGone(file);
-      else this.kept.push(file);
+      else {
+        this.kept.push(file);
+        this.keeper?.keep(file);
+      }
       this.pass1Index++;
       await this.render();
     } finally {

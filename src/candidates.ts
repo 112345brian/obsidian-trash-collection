@@ -1,8 +1,9 @@
 import { App, TFile } from "obsidian";
 import type { TrashCollectionSettings } from "./settings";
-import { DEFAULT_SETTINGS } from "./defaults";
+import { DEFAULT_SETTINGS, OP_LABELS, VALUELESS_OPS, type ConditionGroup, type FrontmatterCondition } from "./defaults";
+import { isSnoozed } from "./snooze";
 import {
-  activeGroups, combineResults, evalGroup, frontmatterValueStrings, propertyValues, wikilinkTarget,
+  activeGroups, combineResults, evalCondition, evalGroup, frontmatterValueStrings, propertyValues, wikilinkTarget,
 } from "./conditions";
 
 const UNIT_MS: Record<string, number> = {
@@ -93,8 +94,28 @@ function getOutgoingLinkPaths(app: App, file: TFile): Set<string> {
   return outgoing;
 }
 
+function describeCondition(cond: FrontmatterCondition): string {
+  const field = cond.field === "any" ? "a property" : cond.field;
+  return `${field} ${OP_LABELS[cond.op]}${VALUELESS_OPS.includes(cond.op) ? "" : ` ${cond.value}`}`;
+}
+
+function describeGroup(group: ConditionGroup, fm: Record<string, unknown> | undefined): string {
+  return group.conditions.filter((c) => evalCondition(c, fm)).map(describeCondition).join(" and ");
+}
+
 export function getCandidates(app: App, settings: TrashCollectionSettings): TFile[] {
-  const { metadataCache, vault } = app;
+  const match = createMatcher(app, settings);
+  return app.vault.getMarkdownFiles().filter((file) => !isSnoozed(settings, file.path) && match(file) !== null);
+}
+
+/** Why a note is offered, in the user's own terms. Empty when it is not. */
+export function flagReasons(app: App, file: TFile, settings: TrashCollectionSettings): string[] {
+  return createMatcher(app, settings)(file) ?? [];
+}
+
+/** A test giving a note's reasons for being offered, or null when it is not. */
+function createMatcher(app: App, settings: TrashCollectionSettings): (file: TFile) => string[] | null {
+  const { metadataCache } = app;
   // NaN or a negative cutoff would pass every note.
   const age = Number.isFinite(settings.orphanAge) && settings.orphanAge >= 0 ? settings.orphanAge : DEFAULT_SETTINGS.orphanAge;
   const unitMs = UNIT_MS[settings.orphanAgeUnit];
@@ -130,25 +151,25 @@ export function getCandidates(app: App, settings: TrashCollectionSettings): TFil
 
   const excludesByFrontmatter = settings.excludeFrontmatterKeys.length > 0 || settings.excludeFrontmatterValues.length > 0;
 
-  return vault.getMarkdownFiles().filter((file) => {
+  return (file) => {
     // Exclusions
-    if (settings.excludeNotes.includes(file.path)) return false;
+    if (settings.excludeNotes.includes(file.path)) return null;
     // "/" is the vault root: notes that are in no folder.
-    if (settings.excludeFolders.some((prefix) => prefix === "/" ? !file.path.includes("/") : file.path.startsWith(prefix))) return false;
+    if (settings.excludeFolders.some((prefix) => prefix === "/" ? !file.path.includes("/") : file.path.startsWith(prefix))) return null;
 
     const fileCache = metadataCache.getFileCache(file);
     const fm = fileCache?.frontmatter;
     // Not indexed yet, or invalid YAML: an exclusion may be in there unread.
-    if (excludesByFrontmatter && (!fileCache || (!fm && fileCache.sections?.[0]?.type === "yaml"))) return false;
+    if (excludesByFrontmatter && (!fileCache || (!fm && fileCache.sections?.[0]?.type === "yaml"))) return null;
 
-    if (settings.excludeFrontmatterKeys.some((key) => propertyValues(fm, key).some(isTruthy))) return false;
+    if (settings.excludeFrontmatterKeys.some((key) => propertyValues(fm, key).some(isTruthy))) return null;
     if (settings.excludeFrontmatterValues.length > 0 && fm) {
       const fmValues = exclusionStrings(fm);
-      if (settings.excludeFrontmatterValues.some((val) => fmValues.some((v) => v.includes(val)))) return false;
+      if (settings.excludeFrontmatterValues.some((val) => fmValues.some((v) => v.includes(val)))) return null;
     }
 
     // Age gate
-    if (getAge(app, file, settings) < ageCutoffMs) return false;
+    if (getAge(app, file, settings) < ageCutoffMs) return null;
 
     let orphan: boolean | null = null;
     if (settings.checkOrphan) {
@@ -165,6 +186,10 @@ export function getCandidates(app: App, settings: TrashCollectionSettings): TFil
     const groupResults = groups.map((group) => evalGroup(group, fm));
 
     // No orphan check and no active groups → nothing to match on → not a candidate.
-    return combineResults(settings.conditionMode, orphan, groupResults) ?? false;
-  });
+    if (!combineResults(settings.conditionMode, orphan, groupResults)) return null;
+
+    const reasons = groups.filter((_, i) => groupResults[i]).map((group) => describeGroup(group, fm));
+    if (orphan) reasons.unshift(settings.orphanRequiresNoOutgoing ? "No links to or from it" : "Nothing links to it");
+    return reasons;
+  };
 }
