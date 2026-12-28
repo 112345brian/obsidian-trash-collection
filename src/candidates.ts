@@ -14,7 +14,25 @@ const UNIT_MS: Record<string, number> = {
 // YYYYMMDD[HHmm[ss]], or year-month-day with "-" or "/" and an optional time and zone.
 const COMPACT_DATE = /^(\d{4})(\d{2})(\d{2})(?:(\d{2})(\d{2})(\d{2})?)?$/;
 const WRITTEN_DATE =
-  /^(\d{4})([-/])(\d{1,2})\2(\d{1,2})(?:[T ](\d{1,2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?\s*(Z|[+-]\d{2}(?::?\d{2})?)?)?$/i;
+  /^(\d{4})([-/.])(\d{1,2})\2(\d{1,2})(?:\s+(?:mon|tue|wed|thu|fri|sat|sun)[a-z]*)?(?:[T ](\d{1,2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?\s*(Z|[+-]\d{2}(?::?\d{2})?)?)?$/i;
+
+// "December 20, 2026", "20 Dec 2026" and "12/20/2026".
+const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+const MONTH_FIRST = /^([a-z]{3,9})\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(\d{4})$/i;
+const DAY_FIRST = /^(\d{1,2})(?:st|nd|rd|th)?\s+([a-z]{3,9})\.?,?\s+(\d{4})$/i;
+const US_DATE = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/;
+
+function parseNamedDate(text: string): number | null {
+  const monthFirst = MONTH_FIRST.exec(text);
+  const dayFirst = DAY_FIRST.exec(text);
+  const [name, day, year] = monthFirst
+    ? [monthFirst[1]!, monthFirst[2], monthFirst[3]]
+    : [dayFirst?.[2] ?? "", dayFirst?.[1], dayFirst?.[3]];
+  const month = MONTHS.indexOf(name.slice(0, 3).toLowerCase()) + 1;
+  if (month > 0) return dateFromParts([year, String(month), day]);
+  const us = US_DATE.exec(text);
+  return us ? dateFromParts([us[3], us[1], us[2]]) : null;
+}
 
 /** Epoch ms for the given parts, or null if they are not a real date. No zone means local time. */
 function dateFromParts(parts: (string | undefined)[], zone?: string): number | null {
@@ -47,7 +65,7 @@ function parseDate(raw: unknown): number | null {
   }
 
   const written = WRITTEN_DATE.exec(text);
-  if (!written) return null;
+  if (!written) return parseNamedDate(text);
   const [, y, , mo, d, h, mi, s, zone] = written;
   return dateFromParts([y, mo, d, h, mi, s], zone);
 }
@@ -78,6 +96,13 @@ function exclusionStrings(fm: Record<string, unknown>): string[] {
     // Older Obsidian versions put the block's own offsets under "position".
     .filter(([k, v]) => !(k === "position" && typeof v === "object" && v !== null && "start" in v && "end" in v))
     .flatMap(([, v]) => frontmatterValueStrings(v));
+}
+
+/** An excluded link also covers its unquoted, aliased and heading forms. */
+function matchesExclusion(value: string, excluded: string): boolean {
+  if (value.includes(excluded)) return true;
+  const target = wikilinkTarget(excluded)?.toLowerCase();
+  return target !== undefined && (wikilinkTarget(value) ?? value).toLowerCase() === target;
 }
 
 function getOutgoingLinkPaths(app: App, file: TFile): Set<string> {
@@ -144,7 +169,7 @@ export function getCandidates(app: App, settings: TrashCollectionSettings): TFil
     if (settings.excludeFrontmatterKeys.some((key) => propertyValues(fm, key).some(isTruthy))) return false;
     if (settings.excludeFrontmatterValues.length > 0 && fm) {
       const fmValues = exclusionStrings(fm);
-      if (settings.excludeFrontmatterValues.some((val) => fmValues.some((v) => v.includes(val)))) return false;
+      if (settings.excludeFrontmatterValues.some((val) => fmValues.some((v) => matchesExclusion(v, val)))) return false;
     }
 
     // Age gate

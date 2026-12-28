@@ -312,6 +312,7 @@ void test("add-frontmatter extends a list and replaces a scalar, including an un
     Object.assign(modal, {
       settings,
       app: {
+        vault: { read: () => Promise.resolve("") },
         metadataCache: { getFileCache: () => ({ frontmatter: fm }) },
         fileManager: { processFrontMatter: (_: TFile, edit: (f: unknown) => void) => { edit(fm); return Promise.resolve(); } },
       },
