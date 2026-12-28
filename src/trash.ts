@@ -1,5 +1,16 @@
 import { App, Notice, TFile } from "obsidian";
 
+/** True when "Deleted files" is "Permanently delete", so trashing cannot be undone. */
+export function deletionIsPermanent(app: App): boolean {
+  // Internal API: when it is missing or breaks, assume the default, which is a trash.
+  const vault = app.vault as unknown as { getConfig?: (key: string) => unknown };
+  try {
+    return vault.getConfig?.("trashOption") === "none";
+  } catch {
+    return false;
+  }
+}
+
 /** Moves a note to the trash. False (with a Notice) when it was not moved. */
 export async function trashNote(app: App, file: TFile): Promise<boolean> {
   let trashed = false;

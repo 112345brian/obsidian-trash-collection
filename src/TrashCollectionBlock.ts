@@ -12,6 +12,7 @@ function parseBlockMax(source: string): number {
 
 export class TrashCollectionBlock extends MarkdownRenderChild {
   private confirm = confirmTrash;
+  private deleting = false;
   constructor(
     private app: App,
     private getSettings: () => TrashCollectionSettings,
@@ -108,13 +109,19 @@ export class TrashCollectionBlock extends MarkdownRenderChild {
 
     const deleteBtn = btns.createEl("button", { cls: "tc-block-btn tc-block-btn-del" });
     setIcon(deleteBtn, "trash");
-    deleteBtn.ariaLabel = `Trash ${file.basename}`;
+    deleteBtn.ariaLabel = `Delete ${file.basename}`;
     deleteBtn.addEventListener("click", () => void this.deleteWithPrompt(file));
   }
 
   /** One tap on a row, so always ask. Not `promptForDeletion`, which can also take attachments. */
   private async deleteWithPrompt(file: TFile) {
-    if (!(await this.confirm(this.app, file))) return;
-    if (await trashNote(this.app, file)) this.render();
+    if (this.deleting) return;
+    this.deleting = true;
+    try {
+      if (!(await this.confirm(this.app, file))) return;
+      if (await trashNote(this.app, file)) this.render();
+    } finally {
+      this.deleting = false;
+    }
   }
 }
