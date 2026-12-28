@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { notices } from "../test/obsidian-stub";
+import { fakeCache } from "../test/fake-metadata-cache";
 import TrashCollectionPlugin from "./plugin";
 
 function plugin(loadData: () => Promise<unknown>, fileExists: boolean) {
@@ -15,10 +16,9 @@ function plugin(loadData: () => Promise<unknown>, fileExists: boolean) {
         adapter: { exists: (path: string) => Promise.resolve(fileExists && path === ".obsidian/plugins/trash-collection/data.json") },
         getMarkdownFiles: () => [{ path: "a.md", stat: { ctime: 0, mtime: 0 } }],
       },
-      metadataCache: { resolvedLinks: {}, getFileCache: () => ({}), getFirstLinkpathDest: () => null },
+      metadataCache: fakeCache().cache,
     },
     events: { trigger: () => undefined },
-    linksReady: true,
   });
   return { instance, written };
 }
@@ -36,7 +36,9 @@ void test("an unreadable data.json at startup is never saved over, and offers no
     await instance.loadSettings();
     await instance.saveSettings();
     assert.deepEqual(written, []);
-    assert.equal(notices.length, 1);
+    // Once for the load, once for the discarded save.
+    assert.equal(notices.length, 2);
+    assert.match(notices[1] ?? "", /not saved/);
     // The exclusions are in the file we could not read.
     assert.deepEqual(instance.candidates(), []);
   }

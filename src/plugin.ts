@@ -1,5 +1,6 @@
-import { Events, Notice, Plugin } from "obsidian";
-import { whenLinksResolved, RESOLVE_TIMEOUT_MS } from "./startup";
+import { Events, Notice, Plugin, type TAbstractFile } from "obsidian";
+import { canDetectIndexing, isIndexingComplete, whenIndexingAgainComplete, whenLinksResolved } from "./startup";
+import { renameExclusions } from "./exclusions";
 import { TrashCollectionSettings, TrashCollectionSettingsTab } from "./settings";
 import { getCandidates } from "./candidates";
 import { TriageModal } from "./TriageModal";
@@ -9,17 +10,26 @@ import { migrateSettings } from "./migrate";
 
 const UNREADABLE_MESSAGE =
   "Trash Collection couldn't read its settings file, so it is not saving changes or listing notes. Reload the plugin once the file has synced.";
+const NOT_SAVED_MESSAGE =
+  "Trash Collection: this change was not saved, because the settings file couldn't be read. Reload the plugin once the file has synced, then make it again.";
+const INDEXING_UNKNOWN_MESSAGE =
+  "Trash Collection can't tell whether indexing has finished on this version of Obsidian, so it is not listing notes.";
+/** A text field saves on every keystroke; don't stack a notice for each. */
+const NOT_SAVED_QUIET_MS = 8000;
 
 export default class TrashCollectionPlugin extends Plugin {
   settings!: TrashCollectionSettings;
   api!: TrashCollectionApi;
   /** Fires "settings-changed" for open code blocks. */
   private readonly events = new Events();
-  /** False until links are resolved; before that, linked notes look orphaned. */
-  private linksReady = false;
   /** data.json exists but could not be read: what is live are defaults. */
   private unreadable = false;
   private settingTab?: TrashCollectionSettingsTab;
+  private awaitingIndex = false;
+  private lastNotSavedNotice?: number;
+  /** Renames seen while the settings were unreadable, to apply once they arrive. */
+  private missedRenames?: [string, string][];
+  private saving?: Promise<void>;
 
   async onload() {
     await this.loadSettings();
@@ -46,23 +56,49 @@ export default class TrashCollectionPlugin extends Plugin {
       ctx.addChild(block);
     });
 
+    this.registerEvent(this.app.vault.on("rename", (file: TAbstractFile, oldPath: string) => this.handleRename(oldPath, file.path)));
+
     // Check on startup whether to notify
     whenLinksResolved(
       this.app,
       (ref) => this.registerEvent(ref),
       () => {
-        this.linksReady = true;
         this.events.trigger("settings-changed");
         void this.maybeNotify();
       },
-      (run) => this.registerInterval(window.setTimeout(run, RESOLVE_TIMEOUT_MS)),
     );
   }
 
-  /** Notes to review; none until links are resolved. */
+  /** Notes to review; none while Obsidian is indexing. */
   candidates() {
     // Without the stored settings the exclusions are unknown, so offer nothing.
-    return this.linksReady && !this.unreadable ? getCandidates(this.app, this.settings) : [];
+    if (this.unreadable) return [];
+    // Checked on every call: a large sync can make links unready again.
+    if (!isIndexingComplete(this.app)) {
+      this.refreshWhenIndexed();
+      return [];
+    }
+    return getCandidates(this.app, this.settings);
+  }
+
+  /** Open views got an empty list; have them ask again. */
+  private refreshWhenIndexed() {
+    if (this.awaitingIndex) return;
+    this.awaitingIndex = whenIndexingAgainComplete(this.app, () => {
+      this.awaitingIndex = false;
+      this.events.trigger("settings-changed");
+    });
+  }
+
+  /** Exclusions are stored as paths, so they have to follow renames and moves. */
+  private async handleRename(oldPath: string, newPath: string) {
+    if (this.unreadable) {
+      (this.missedRenames ??= []).push([oldPath, newPath]);
+      return;
+    }
+    if (!renameExclusions(this.settings, oldPath, newPath)) return;
+    this.settingTab?.update();
+    await this.saveSettings();
   }
 
   async openTriage() {
@@ -70,8 +106,8 @@ export default class TrashCollectionPlugin extends Plugin {
       new Notice(UNREADABLE_MESSAGE);
       return;
     }
-    if (!this.linksReady) {
-      new Notice("Still indexing links. Try again in a moment.");
+    if (!isIndexingComplete(this.app)) {
+      new Notice(canDetectIndexing(this.app) ? "Still indexing links. Try again in a moment." : INDEXING_UNKNOWN_MESSAGE);
       return;
     }
     const candidates = this.candidates();
@@ -116,13 +152,27 @@ export default class TrashCollectionPlugin extends Plugin {
     if (typeof data !== "object" || data === null) return;
     this.settings = migrateSettings(data);
     this.unreadable = false;
+    let renamed = false;
+    for (const [oldPath, newPath] of this.missedRenames?.splice(0) ?? []) {
+      renamed = renameExclusions(this.settings, oldPath, newPath) || renamed;
+    }
     this.settingTab?.update();
-    this.events.trigger("settings-changed");
+    if (renamed) await this.saveSettings();
+    else this.events.trigger("settings-changed");
   }
 
   async saveSettings() {
-    if (this.unreadable) return;
-    await this.saveData(this.settings);
+    if (this.unreadable) {
+      if (Date.now() - (this.lastNotSavedNotice ?? 0) >= NOT_SAVED_QUIET_MS) {
+        this.lastNotSavedNotice = Date.now();
+        new Notice(NOT_SAVED_MESSAGE);
+      }
+      return;
+    }
+    // One write at a time, so an older one cannot land after a newer one.
+    const write = () => this.saveData(this.settings);
+    this.saving = (this.saving ?? Promise.resolve()).then(write, write);
+    await this.saving;
     this.events.trigger("settings-changed");
   }
 }
