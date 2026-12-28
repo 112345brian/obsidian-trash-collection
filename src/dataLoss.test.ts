@@ -50,6 +50,7 @@ function triage(trashOption: unknown, names = ["a", "b"]) {
   Object.assign(modal, {
     app: appWith(trashOption, calls, files), candidates, phase: "pass1", pass1Index: 0, kept: [],
     controlsReady: true, actionInProgress: false, renderGeneration: 0,
+    recheck: () => "ok",
     confirm: () => new Promise<boolean>((resolve) => { calls.push("ask"); answers.push(resolve); }),
     render(this: { controlsReady: boolean }) { this.controlsReady = true; return Promise.resolve(); },
   });
@@ -114,6 +115,7 @@ void test("the block's button does not stack a second confirm", async () => {
   const block = Object.create(TrashCollectionBlock.prototype) as TrashCollectionBlock;
   Object.assign(block, {
     app: appWith("none"),
+    recheck: () => "ok",
     confirm: () => new Promise<boolean>((resolve) => { asked++; answer = resolve; }),
     render: () => undefined,
   });
@@ -129,6 +131,20 @@ void test("the block's button does not stack a second confirm", async () => {
   await again;
 });
 
+void test("a note that stopped matching is kept, and nothing is trashed while indexing", async () => {
+  notices.length = 0;
+  const { modal, calls } = triage("system", ["a", "b"]);
+  let answer = "indexing";
+  Object.assign(modal, { recheck: () => answer });
+  await modal.pass1Trash();
+  assert.equal(modal.pass1Index, 0);
+  answer = "no";
+  await modal.pass1Trash();
+  assert.equal(modal.pass1Index, 1);
+  assert.deepEqual(calls, []);
+  assert.equal(notices.length, 2);
+});
+
 /** A "no" or a failure must not be thrown away by a caller. */
 void test("every trashNote and confirm result is used, and every trashNote caller confirms", () => {
   const sources = readdirSync("src").filter((f) => f.endsWith(".ts") && !f.endsWith(".test.ts"));
@@ -137,9 +153,9 @@ void test("every trashNote and confirm result is used, and every trashNote calle
     const text = readFileSync(`src/${name}`, "utf8");
     if (name !== "trash.ts") assert.doesNotMatch(text, /\.trashFile\(|\.promptForDeletion\(|vault\.(delete|trash)\(/, name);
     for (const line of text.split("\n")) {
-      if (!/\b(trashNote|confirmTrash|this\.confirm)\(/.test(line) || /function (trashNote|confirmTrash)\(/.test(line)) continue;
+      if (!/\b(trashNote|confirmTrash|this\.confirm|this\.recheck)\(/.test(line) || /function (trashNote|confirmTrash)\(/.test(line)) continue;
       found++;
-      assert.match(line, /\bif \(.*\b(trashNote|confirmTrash|this\.confirm)\(|\breturn |= (await )?/, `${name}: ${line.trim()}`);
+      assert.match(line, /\bif \(.*\b(trashNote|confirmTrash|this\.confirm|this\.recheck)\(|=> this\.recheck\(|\breturn |= (await )?/, `${name}: ${line.trim()}`);
     }
     if (name !== "trash.ts" && /\btrashNote\(/.test(text)) assert.match(text, /this\.confirm\(/, name);
   }

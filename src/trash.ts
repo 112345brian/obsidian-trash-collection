@@ -1,5 +1,15 @@
 import { App, Notice, TFile } from "obsidian";
 
+/** Whether a note listed earlier may still be trashed. */
+export type Recheck = (file: TFile) => "ok" | "no" | "indexing";
+
+/** Says why a listed note was left alone. */
+export function noticeNotTrashed(file: TFile, why: "no" | "indexing"): void {
+  new Notice(why === "no"
+    ? `${file.basename} no longer matches, so it was kept.`
+    : "Still indexing links. Try again in a moment.");
+}
+
 /** True when "Deleted files" is "Permanently delete", so trashing cannot be undone. */
 export function deletionIsPermanent(app: App): boolean {
   // Internal API: when it is missing or breaks, assume the default, which is a trash.

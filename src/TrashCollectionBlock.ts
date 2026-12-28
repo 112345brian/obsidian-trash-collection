@@ -2,7 +2,7 @@ import { App, Events, MarkdownRenderChild, TFile, debounce, setIcon } from "obsi
 import type { TrashCollectionSettings } from "./settings";
 import { getAge } from "./candidates";
 import { confirmTrash } from "./ConfirmModal";
-import { trashNote } from "./trash";
+import { noticeNotTrashed, trashNote, type Recheck } from "./trash";
 import { TriageModal } from "./TriageModal";
 
 function parseBlockMax(source: string): number {
@@ -17,6 +17,7 @@ export class TrashCollectionBlock extends MarkdownRenderChild {
     private app: App,
     private getSettings: () => TrashCollectionSettings,
     private listCandidates: () => TFile[],
+    private recheck: Recheck,
     private events: Events,
     private source: string,
     el: HTMLElement,
@@ -58,7 +59,7 @@ export class TrashCollectionBlock extends MarkdownRenderChild {
     const reviewBtn = header.createEl("button", { cls: "tc-block-review-btn" });
     reviewBtn.textContent = "Review all";
     reviewBtn.addEventListener("click", () => {
-      new TriageModal(this.app, candidates, settings).open();
+      new TriageModal(this.app, candidates, settings, this.recheck).open();
     });
 
     const list = root.createDiv({ cls: "tc-block-list" });
@@ -103,7 +104,7 @@ export class TrashCollectionBlock extends MarkdownRenderChild {
       setIcon(categorizeBtn, "link");
       categorizeBtn.createSpan({ text: "Categorize" });
       categorizeBtn.addEventListener("click", () => {
-        new TriageModal(this.app, [file], settings, "pass2").open();
+        new TriageModal(this.app, [file], settings, this.recheck, "pass2").open();
       });
     }
 
@@ -119,6 +120,11 @@ export class TrashCollectionBlock extends MarkdownRenderChild {
     this.deleting = true;
     try {
       if (!(await this.confirm(this.app, file))) return;
+      const still = this.recheck(file);
+      if (still !== "ok") {
+        noticeNotTrashed(file, still);
+        return;
+      }
       if (await trashNote(this.app, file)) this.render();
     } finally {
       this.deleting = false;

@@ -1,5 +1,5 @@
 import { App, Component, MarkdownRenderer, Modal, Notice, TFile, getFrontMatterInfo, setIcon } from "obsidian";
-import { deletionIsPermanent, trashNote } from "./trash";
+import { deletionIsPermanent, noticeNotTrashed, trashNote, type Recheck } from "./trash";
 import { confirmTrash } from "./ConfirmModal";
 import type { TrashCollectionSettings } from "./settings";
 import { FileSuggest, resolveAlias } from "./FileSuggest";
@@ -50,6 +50,7 @@ export class TriageModal extends Modal {
     app: App,
     private candidates: TFile[],
     private settings: TrashCollectionSettings,
+    private recheck: Recheck,
     startAt: "pass1" | "pass2" = "pass1"
   ) {
     super(app);
@@ -213,8 +214,16 @@ export class TriageModal extends Modal {
         // The modal was closed while the question was open.
         if (generation !== this.renderGeneration) return;
       }
-      if (this.isGone(file)) {
+      // The list was built when the modal opened; links may have arrived since.
+      const still = this.isGone(file) ? "gone" : this.recheck(file);
+      if (still === "gone") {
         this.noticeGone(file);
+      } else if (still === "indexing") {
+        noticeNotTrashed(file, still);
+        this.controlsReady = true;
+        return;
+      } else if (still === "no") {
+        noticeNotTrashed(file, still);
       } else if (!(await trashNote(this.app, file)) && !this.isGone(file)) {
         this.controlsReady = true;
         return;

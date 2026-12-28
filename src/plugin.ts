@@ -1,4 +1,4 @@
-import { Events, Notice, Plugin, type TAbstractFile } from "obsidian";
+import { Events, Notice, Plugin, type TAbstractFile, type TFile } from "obsidian";
 import { canDetectIndexing, isIndexingComplete, whenIndexingAgainComplete, whenLinksResolved } from "./startup";
 import { renameExclusions } from "./exclusions";
 import { TrashCollectionSettings, TrashCollectionSettingsTab } from "./settings";
@@ -52,7 +52,7 @@ export default class TrashCollectionPlugin extends Plugin {
     });
 
     this.registerMarkdownCodeBlockProcessor("trash-collection", (source, el, ctx) => {
-      const block = new TrashCollectionBlock(this.app, () => this.settings, () => this.candidates(), this.events, source, el);
+      const block = new TrashCollectionBlock(this.app, () => this.settings, () => this.candidates(), (file) => this.recheck(file), this.events, source, el);
       ctx.addChild(block);
     });
 
@@ -79,6 +79,12 @@ export default class TrashCollectionPlugin extends Plugin {
       return [];
     }
     return getCandidates(this.app, this.settings);
+  }
+
+  /** Whether a note listed earlier still qualifies. */
+  recheck(file: TFile): "ok" | "no" | "indexing" {
+    if (!this.unreadable && !isIndexingComplete(this.app)) return "indexing";
+    return this.candidates().includes(file) ? "ok" : "no";
   }
 
   /** Open views got an empty list; have them ask again. */
@@ -115,7 +121,7 @@ export default class TrashCollectionPlugin extends Plugin {
       new Notice("No orphan notes to review.");
       return;
     }
-    new TriageModal(this.app, candidates, this.settings).open();
+    new TriageModal(this.app, candidates, this.settings, (file) => this.recheck(file)).open();
   }
 
   async maybeNotify() {

@@ -27,7 +27,7 @@ Embed a live candidate list in any note:
 ```
 ````
 
-The widget lists all current candidates with Delete and Categorize buttons. It updates when settings or notes change. The trash button asks first and keeps attachments; swiping in the review modal does not ask.
+The widget lists all current candidates with Delete and Categorize buttons. It updates when settings or notes change. The trash button asks first and keeps attachments; swiping in the review modal does not ask, unless Obsidian's **Deleted files** setting is **Permanently delete**, where every deletion asks and cannot be undone.
 
 Override the max items per block:
 
@@ -39,14 +39,16 @@ maxItems: 5
 
 ### Review modal (Pass 1)
 
-Each card shows the note name, age, frontmatter properties, and a body preview. Swipe left / press **←** to trash, swipe right / press **→** to keep. Click the title to open the note without closing the modal.
+Each card shows the note name, age, frontmatter properties, and a body preview. Swipe left / press **←** to trash, swipe right / press **→** to keep. Click the title to open the note without closing the modal. A swipe must be clearly sideways, and one that starts on a link, table or code block does nothing. A note that stops matching while the review is open is kept.
+
+Nothing is listed while Obsidian is still indexing links. This relies on internal parts of Obsidian; if a future version changes them, the plugin lists nothing and says so.
 
 ### Categorize (Pass 2)
 
 When **Two-pass review** is enabled, kept notes proceed to a second pass where you type a note name and the plugin either:
 
 - **Replaces a link** in the note body — swaps a placeholder wikilink (e.g. `[[Unique Notes]]`) with the note you choose
-- **Sets a frontmatter key** — writes the chosen note as the value of a key (e.g. `up`)
+- **Sets a frontmatter key** — writes the chosen note as the value of a key (e.g. `up`). A list keeps its values and gains the new one; only placeholders are replaced (the **Link to replace** value, or a wikilink used in a `contains`/`equals` condition on that key)
 
 Type a shortcut alias (configured in settings) to quickly resolve common parent notes without typing the full name.
 
@@ -80,7 +82,9 @@ Each condition inside a group has three parts:
 
 A note is flagged when *both* `instance-of` and `part-of` are empty, **or** when *either* one still points at `[[Unique Notes]]`.
 
-The `contains` conditions' link targets are also used by strict orphan mode to identify "placeholder" outgoing links that don't count as real connections.
+In strict orphan mode, `contains` values written as `[[wikilinks]]` are treated as placeholders: links to them don't count as real connections. Property names match regardless of case. A condition with a blank value never matches.
+
+With the frontmatter age field, dates can be `YYYY-MM-DD` (or with `/`), optionally with a time, `YYYYMMDD`, `YYYYMMDDHHmm`, `YYYYMMDDHHmmss` or milliseconds since 1970. Without a time zone they are local time. Anything else falls back to the file's creation date.
 
 ### Exclusions
 
@@ -88,8 +92,10 @@ The `contains` conditions' link targets are also used by strict orphan mode to i
 |---|---|
 | Exclude folders | Skip all notes under these folder paths |
 | Exclude notes | Skip specific notes by path |
-| Exclude by frontmatter key | Skip notes where any of these keys is set to `true` |
-| Exclude by frontmatter value | Skip notes where any frontmatter value contains these strings |
+| Exclude by frontmatter key | Skip notes where any of these keys (in any case) is `true` or `yes`, or a list containing one |
+| Exclude by frontmatter value | Skip notes where any frontmatter value, however deeply nested, contains these strings |
+
+Excluded notes and folders follow renames and moves made while the plugin is running.
 
 ### Widget
 
@@ -111,6 +117,7 @@ Other plugins can read the current candidate list without opening the triage mod
 
 ```ts
 const api = (app as any).plugins?.plugins?.["trash-collection"]?.api;
+// Empty while Obsidian is indexing or the settings file is unreadable.
 if (api?.version === 1) {
   const candidates: TFile[] = api.getCandidates();
   await api.openTriage();

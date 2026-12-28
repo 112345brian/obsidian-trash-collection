@@ -16,6 +16,7 @@ void test("the block's trash button asks first and never takes attachments", asy
       },
     },
     confirm: () => Promise.resolve(answer),
+    recheck: () => "ok",
     render: () => calls.push("render"),
   });
   const press = (block as unknown as { deleteWithPrompt(file: TFile): Promise<void> }).deleteWithPrompt.bind(block);
