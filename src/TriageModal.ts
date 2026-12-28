@@ -1,5 +1,5 @@
 import * as obsidian from "obsidian";
-import { App, Component, MarkdownRenderer, Modal, Notice, TFile, getFrontMatterInfo, setIcon } from "obsidian";
+import { App, Component, MarkdownRenderer, Modal, Notice, TFile, getFrontMatterInfo, parseYaml, setIcon } from "obsidian";
 import { deletionIsPermanent, noticeNotTrashed, trashNote, type Recheck } from "./trash";
 import { confirmTrash } from "./ConfirmModal";
 import type { TrashCollectionSettings } from "./settings";
@@ -10,6 +10,12 @@ import { flagReasons, getAge } from "./candidates";
 import { isList, mergeListValue, placeholderLinks, updateFrontmatterField } from "./frontmatter";
 
 const PREVIEW_LINES = 10;
+
+/** The property's name as the note spells it: Obsidian ignores case. */
+function matchingKey(fm: Record<string, unknown> | undefined, name: string): string {
+  const keys = Object.keys(fm ?? {});
+  return keys.find((k) => k === name) ?? keys.find((k) => k.toLowerCase() === name.toLowerCase()) ?? name;
+}
 
 const SWIPE_DISTANCE = 80;
 /** How far the card follows the finger. */
@@ -244,8 +250,7 @@ export class TriageModal extends Modal {
 
   private async renderSnippet(container: HTMLElement, file: TFile, full: boolean): Promise<boolean> {
     const raw = await this.app.vault.cachedRead(file);
-    // The test stub returns nothing here.
-    const body = raw.slice(getFrontMatterInfo(raw)?.contentStart ?? 0).trimStart();
+    const body = raw.slice(getFrontMatterInfo(raw).contentStart).trimStart();
     if (!body.trim()) {
       container.createDiv({ cls: "tc-card-preview tc-empty", text: "Empty note" });
       return false;
@@ -636,8 +641,7 @@ export class TriageModal extends Modal {
       return false;
     }
     if (!replacing) {
-      await this.applyFrontmatterAction(file, wikilink);
-      return true;
+      return this.applyFrontmatterAction(file, wikilink);
     }
     let found = false;
     await this.app.vault.process(file, (content) => {
@@ -652,27 +656,54 @@ export class TriageModal extends Modal {
     return found;
   }
 
-  private async applyFrontmatterAction(file: TFile, wikilink: string) {
-    const key = this.settings.pass2Action.frontmatterKey.trim();
-    if (!key) return;
+  /**
+   * Text between two horizontal rules reads as frontmatter, and writing a
+   * property would replace it.
+   */
+  private async startsWithProse(file: TFile): Promise<boolean> {
+    const info = getFrontMatterInfo(await this.app.vault.read(file));
+    if (!info.exists) return false;
+    let parsed: unknown;
+    try {
+      parsed = parseYaml(info.frontmatter);
+    } catch {
+      return false; // broken YAML is for the text repair
+    }
+    return parsed !== null && parsed !== undefined && (typeof parsed !== "object" || Array.isArray(parsed));
+  }
 
-    const cacheValue: unknown = this.app.metadataCache.getFileCache(file)?.frontmatter?.[key];
+  /** False (with a Notice) when the note was left alone. */
+  private async applyFrontmatterAction(file: TFile, wikilink: string): Promise<boolean> {
+    const name = this.settings.pass2Action.frontmatterKey.trim();
+    if (!name) return true;
+    if (await this.startsWithProse(file)) {
+      const message = `${file.basename} starts with text between two rules, not properties; nothing was changed.`;
+      new Notice(message);
+      this.showLinkProblem?.(message);
+      return false;
+    }
+
+    const cached = this.app.metadataCache.getFileCache(file)?.frontmatter;
+    const key = matchingKey(cached, name);
+    const cacheValue: unknown = cached?.[key];
     const preferList = isList(cacheValue);
     const placeholders = placeholderLinks(this.settings.pass2Action, this.settings.conditionGroups, key);
 
     try {
       await this.app.fileManager.processFrontMatter(file, (frontmatter: Record<string, unknown>) => {
-        const current = Object.prototype.hasOwnProperty.call(frontmatter, key) ? frontmatter[key] : undefined;
-        if (isList(current)) frontmatter[key] = mergeListValue(current, wikilink, placeholders);
-        else frontmatter[key] = current == null && preferList ? [wikilink] : wikilink;
+        const actual = matchingKey(frontmatter, key);
+        const current = Object.prototype.hasOwnProperty.call(frontmatter, actual) ? frontmatter[actual] : undefined;
+        if (isList(current)) frontmatter[actual] = mergeListValue(current, wikilink, placeholders);
+        else frontmatter[actual] = current == null && preferList ? [wikilink] : wikilink;
       });
-      return;
+      return true;
     } catch (error) {
       console.warn("Trash Collection: repairing frontmatter with text fallback", error);
     }
 
     await this.app.vault.process(file, (content) =>
       updateFrontmatterField(content, key, wikilink, preferList, placeholders));
+    return true;
   }
 
   // ── Done ───────────────────────────────────────────────────────────────────

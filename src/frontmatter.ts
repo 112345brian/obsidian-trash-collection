@@ -9,7 +9,7 @@ export function placeholderLinks(
 ): string[] {
   const conditionLinks = groups
     .flatMap((g) => g.conditions)
-    .filter((c) => c.field === key && (c.op === "contains" || c.op === "equals") && wikilinkTarget(c.value) !== null)
+    .filter((c) => c.field.toLowerCase() === key.toLowerCase() && (c.op === "contains" || c.op === "equals") && wikilinkTarget(c.value) !== null)
     .map((c) => c.value);
   return [action.findLink, ...conditionLinks].filter((link) => link.trim() !== "");
 }
@@ -19,7 +19,9 @@ function sameLink(a: string, b: string): boolean {
   const targetA = wikilinkTarget(a.trim());
   const targetB = wikilinkTarget(b.trim());
   if (targetA === null || targetB === null) return a.trim() === b.trim();
-  return targetA.trim().toLowerCase() === targetB.trim().toLowerCase();
+  // "[[Hub#Unsorted]]" is a different placeholder from "[[Hub]]"; an alias is not.
+  const heading = (link: string) => /#[^\]|]*/.exec(link)?.[0].trim().toLowerCase() ?? "";
+  return targetA.trim().toLowerCase() === targetB.trim().toLowerCase() && heading(a) === heading(b);
 }
 
 /** An unquoted `[[Note]]` parses as a nested list; turn it back into the link. */
@@ -100,7 +102,7 @@ function findKeyBlock(lines: string[], key: string): {
   end: number;
   inline: string;
 } | null {
-  const keyRe = new RegExp(`^(["']?)${escapeRegExp(key)}\\1\\s*:(.*)$`);
+  const keyRe = new RegExp(`^(["']?)${escapeRegExp(key)}\\1\\s*:(.*)$`, "i");
   const start = lines.findIndex((line) => keyRe.test(line));
   if (start === -1) return null;
 
@@ -228,9 +230,11 @@ function updateYamlField(
   }
 
   const current = lines.slice(block.start, block.end);
-  const extended = extendList(current, block.inline, key, value, placeholders);
+  // Keep the note's own spelling: "Up" and "up" are one property.
+  const spelled = current[0]!.replace(/^["']/, "").slice(0, key.length);
+  const extended = extendList(current, block.inline, spelled, value, placeholders);
   const asList = preferList || current.length > 1 || !block.inline;
-  lines.splice(block.start, current.length, ...(extended ?? formatFieldLines(key, value, asList)));
+  lines.splice(block.start, current.length, ...(extended ?? formatFieldLines(spelled, value, asList)));
   return lines.join(newline);
 }
 
